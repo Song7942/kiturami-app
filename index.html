@@ -17958,7 +17958,7 @@ function pnChkMap(){
 // 품번조회에서 최종품번과 단종을 찾는다. 적힌 값이 대표품번이든 호환품번이든 받아 준다.
 function pnChkLookup(code){
   const raw=String(code==null?'':code).trim();
-  const none={ rep:'', fin:'', dan:'', name:'', spec:'', found:false };
+  const none={ rep:'', fin:'', dan:'', name:'', nameRu:'', spec:'', found:false };
   if(!raw) return none;
   const rep=(getPNInfo(raw)?raw:'') || findMasterRep(raw) || findMasterRep(normPN(raw)) || pnChkMap().get(normPN(raw)) || '';
   if(!rep) return none;
@@ -17973,7 +17973,10 @@ function pnChkLookup(code){
   //   그 품번에 자료가 아예 없을 때만 최종품번 것을 가져다 쓴다.
   const spOwn=pnSpecOf(raw);
   const dan=String(((spOwn||sp)||{}).dan||'');
-  return { rep, fin, dan, name:String(name||''), spec:String(spec||''), found:true };
+  // 러시아어 품명은 화면 말과 상관없이 늘 러시아어 값을 따로 들고 온다(국문 화면에서도 보이게)
+  const nameRu=(sp&&sp.name_ru) || info.name_ru || '';
+  return { rep, fin, dan, name:String(name||''), nameRu:String(nameRu||''),
+           spec:String(spec||''), found:true };
 }
 // 한 줄을 푼다. 품번 칸으로 못 찾으면 그 줄의 다른 칸(대표·호환·최종품번 아무거나)도 훑는다.
 function pnChkResolveRow(cells, pc){
@@ -18047,6 +18050,8 @@ function pnChkHeadDefsAll(){
       if(typeof poCanSeeSupply==='function' && poCanSeeSupply())
         out.push({t:L('공급가<br>(RUB)','Цена<br>(RUB)'), k:'sup'});
       out.push({t:L('품명','Наименование'), k:'nm'});
+      // 러시아어 화면에서는 위의 '품명' 이 이미 러시아어라 따로 세우지 않는다
+      if(lang!=='ru') out.push({t:'러시아어 품명', k:'nmru'});
       out.push({t:L('규격','Хар-ки'), k:'sp'});
       if(typeof canViewEngName==='function' && canViewEngName())
         out.push({t:L('영문품명','Англ. название'), k:'en'});
@@ -18110,6 +18115,7 @@ function pnChkCellVal(key, r){
   if(key==='exp') return pnChkExpOf(r);
   if(key==='sup') return pnChkSupOf(r);
   if(key==='nm')  return String(r.name||'');
+  if(key==='nmru') return String(r.nameRu||'');
   if(key==='sp')  return String(r.spec||'');
   if(key==='en')  return (typeof engNameText==='function' && r.rep)?String(engNameText(r.rep)||''):'';
   if(key==='alt')      return r.rep?pnAltText(r.rep):'';
@@ -18413,7 +18419,8 @@ function renderPnChk(){
     const code=String(cells[pc]==null?'':cells[pc]).trim();
     const R=pnChkResolveRow(cells, pc);
     const f=R.f;
-    return { cells, code, used:R.used, fin:f.fin, dan:f.dan, name:f.name, spec:f.spec, found:f.found, rep:f.rep };
+    return { cells, code, used:R.used, fin:f.fin, dan:f.dan, name:f.name, nameRu:f.nameRu,
+             spec:f.spec, found:f.found, rep:f.rep };
   });
   const nAll=rows.length;
   const miss=rows.filter(r=>!r.found).length;
@@ -18491,6 +18498,7 @@ function renderPnChk(){
         return '<td style="'+tdS+';text-align:right;color:#0ea5e9;font-weight:600">'
           +(sv===''?'':escapeHtml(Number(sv).toLocaleString(undefined,{maximumFractionDigits:2})))+'</td>'; }
       case 'nm':  return '<td style="'+tdS+'">'+escapeHtml(r.name||'')+'</td>';
+      case 'nmru': return '<td style="'+tdS+'">'+escapeHtml(r.nameRu||'')+'</td>';
       case 'sp':  return '<td style="'+tdS+';color:var(--muted)">'+escapeHtml(r.spec||'')+'</td>';
       case 'en':  return '<td style="'+tdS+';color:var(--accent2);font-weight:600">'+escapeHtml(pnChkCellVal('en', r))+'</td>';
       case 'alt': case 'alt_name': case 'alt_qty':
@@ -18514,7 +18522,7 @@ function downloadPnChk(){
   let rows=_pnChk.rows.filter(c=>pnChkKeep(c,qc)).map(cells=>{
     const R=pnChkResolveRow(cells, pc), f=R.f;
     return { cells, code:R.code, used:R.used, fin:f.fin, dan:f.dan,
-             name:f.name, spec:f.spec, found:f.found, rep:f.rep };
+             name:f.name, nameRu:f.nameRu, spec:f.spec, found:f.found, rep:f.rep };
   });
   rows=pnChkApplySort(pnChkApplyFilters(rows));
   // 대체품목은 화면처럼 한 품번에 한 줄씩 적고, 나머지 열은 세로로 합친다
@@ -18554,7 +18562,7 @@ function downloadPnChk(){
   const aoa=[head, sum].concat(body);
   const ws=XLSX.utils.aoa_to_sheet(aoa);
   ws['!merges']=merges.map(m=>({ s:{r:m.s.r+2, c:m.s.c}, e:{r:m.e.r+2, c:m.e.c} }));   // 머리글·합계 두 줄만큼 민다
-  ws['!cols']=head.map(h=>({wch:(h.indexOf('규격')>=0||h.indexOf('품명')>=0)?22:16}));
+  ws['!cols']=head.map(h=>({wch:(h.indexOf('규격')>=0||h.indexOf('품명')>=0||h.indexOf('Наимен')>=0)?22:16}));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'품번확인');
   XLSX.writeFile(wb, xlsxName('품번확인','Проверка_артикулов'));
 }
