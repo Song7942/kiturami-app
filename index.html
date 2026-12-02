@@ -927,8 +927,8 @@ td.price-man input{border-color:#f97316!important;color:#9a3412!important;font-w
           <input type="text" id="ptFrom" maxlength="4" style="width:52px;text-align:center;padding:4px 2px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11px;font-family:'Courier New',monospace" oninput="ptDebouncedRender()">
           <button class="dl-btn" onclick="ptShiftFrom(1)" title="한 달 뒤로" style="padding:3px 7px">▶</button>
           <select id="ptSpan" onchange="renderPsiTest()" style="padding:4px 6px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11px">
-            <option value="6">6개월</option>
-            <option value="12" selected>12개월</option>
+            <option value="6" selected>6개월</option>
+            <option value="12">12개월</option>
             <option value="18">18개월</option>
             <option value="24">24개월</option>
           </select>
@@ -941,7 +941,7 @@ td.price-man input{border-color:#f97316!important;color:#9a3412!important;font-w
           <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
           <span id="i18n-pt-view">보기</span>
         </button>
-        <button class="dl-btn" id="ptUpBtn" onclick="document.getElementById('ptFileInput').click()" title="OUT·MISS·IN·STOCK·SS·MOQ 시트가 든 엑셀을 올립니다" style="background:var(--accent2);border-color:var(--accent2);color:#fff">
+        <button class="dl-btn" id="ptUpBtn" onclick="document.getElementById('ptFileInput').click()" title="종합(SUM)·OUT·MISS·IN·STOCK·SS·MOQ 시트가 든 엑셀을 올립니다" style="background:var(--accent2);border-color:var(--accent2);color:#fff">
           <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           <span id="i18n-pt-up">엑셀 업로드</span>
         </button>
@@ -24895,15 +24895,22 @@ function ktLoadPnData(){
   window.enterApp=w;
 })();
 // ══ PSI 테스트 ════════════════════════════════════════════════════════════
-//   원본 통합문서의 '종합_Комплексная таблица' 시트가 수식으로 하던 셈을
-//   사이트에서 그대로 다시 한다. 밑자료는 올린 엑셀 한 벌뿐이고,
+//   원본 통합문서의 '종합_Комплексная таблица' 시트를 그대로 사이트에 옮긴다.
+//   칸 차례도 종합 시트와 같게 두었다 — 달마다
+//     입고 · 운송중 · 선적 로트 4칸 · 출고 · 재고 · 보유월 · 기발주 · 신발주 ·
+//     발주+운송 입고시 재고 · 보유월 · 필요수량(12개월) · 필요수량(6개월) · 계산_발주
+//   이 가운데 수식으로 나오던 칸(재고 이어가기·보유월·필요수량·계산_발주,
+//   그리고 실적 뒤 달의 예상출고)은 사이트에서 다시 셈한다. 나머지(입고·출고 실적,
+//   운송중·선적 로트·기발주·신발주)는 올린 엑셀에서 그대로 가져온다.
 //   사이트에 이미 있는 PSI 자료(kt_psi)와는 섞지 않는다 — 시험용이라서다.
-//   담는 자리: kt_psi_cfg 400(목차) · 401부터 한 칸에 250줄씩.
-const PT_IDX_ID=400, PT_CHUNK_ID0=401, PT_CHUNK=250, PT_MAXCHUNK=40;
+//   담는 자리: kt_psi_cfg 400(목차) · 401부터 한 칸에 100줄씩.
+const PT_IDX_ID=400, PT_CHUNK_ID0=401, PT_CHUNK=100, PT_MAXCHUNK=40;
+const PT_YEARS=['2018','2019','2020','2021','2022','2023','2024','2025','2026'];
 let ptRows=[];                 // 올린 줄들
 let ptMeta={ last:'', at:'', file:'' };
+let ptLotNames={};             // { '2607': ['RUMOSKRUS260702_AS', …] }
 let ptSet={ w2:0.2, w1:0.8, g:1.3, ng:0.9, last:'' };   // 가중치·증가율·실적 마지막 달
-let ptCalc=null;               // 품번 -> { o:{}, k:{}, z:{}, r6:{}, r12:{}, b:{} }
+let ptCalc=null;               // 품번 -> { o:{}, k:{}, ov:{}, z:{}, z2:{}, r6:{}, r12:{}, b:{} }
 let ptShown=200;               // 한 번에 그리는 줄 수
 let _ptLoaded=false, _ptLoading=null;
 let _ptFilters={}, _ptSort={ key:null, dir:'asc' };
@@ -24914,36 +24921,48 @@ function ptMc(i){ const y=Math.floor(i/12), m=i%12+1; return String(y).padStart(
 function ptMadd(code,n){ const i=ptMi(code); return isNaN(i)?'':ptMc(i+n); }
 function ptMlabel(code){ return String(code).slice(0,2)+'.'+String(code).slice(2); }
 
-// ── 열 ──
+// ── 열 ──  (종합 시트 차례 그대로)
 function ptFixCols(){
   const ru=(lang==='ru'), L=(ko,rr)=>(ru?rr:ko);
-  return [
-    { k:'no',   t:'NO.',                        w:46,  fix:1 },
-    { k:'pn',   t:L('품번','Артикул'),           w:128, fix:1 },
-    { k:'item', t:L('품목','Группа'),            w:92  },
-    { k:'spec', t:L('규격','Спецификация'),      w:150 },
-    { k:'nmru', t:'НАИМЕНОВАНИЕ',               w:170, off:1 },
-    { k:'tex',  t:'ТЕХ.ХАР',                    w:190, off:1 },
-    { k:'erpn', t:L('ERP품명','ERP наим.'),      w:140, off:1 },
-    { k:'erps', t:L('ERP규격','ERP специф.'),    w:140, off:1 },
-    { k:'nox',  t:L('수출불가','Не экспорт.'),   w:62,  off:1 },
-    { k:'dan',  t:L('단종','Снят'),              w:54  },
-    { k:'prod', t:L('생산','Произв.'),           w:54  },
-    { k:'ss',   t:L('안전재고','Страх.запас'),   w:70  },
-    { k:'moq',  t:'MOQ',                        w:54  }
+  const out=[
+    { k:'no',     t:'NO.',                            w:46,  fix:1 },
+    { k:'pn',     t:L('[품번]대표','КОД ЗАКАЗА'),       w:128, fix:1 },
+    { k:'item',   t:L('품목','Группа'),                w:92  },
+    { k:'spec',   t:L('규격','Спецификация'),          w:150 },
+    { k:'nmru',   t:'НАИМЕНОВАНИЕ',                   w:150, off:1 },
+    { k:'specru', t:L('규격(러시아어)','Спец. (рус.)'), w:180, off:1 },
+    { k:'tex',    t:'ТЕХ.ХАР',                        w:190, off:1 },
+    { k:'erpn',   t:L('ERP품명','ERP наим.'),          w:140, off:1 },
+    { k:'erps',   t:L('ERP규격','ERP специф.'),        w:140, off:1 },
+    { k:'nox',    t:L('수출불가','Эксп. невозможен'),  w:64  },
+    { k:'dan',    t:L('단종','СНЯТ'),                  w:54  },
+    { k:'ne',     t:'Не нужны',                       w:62  }
   ];
+  PT_YEARS.forEach(y=>out.push({ k:'y'+y, t:y, w:62, off:(Number(y)<2024)?1:0 }));
+  out.push({ k:'ss',  t:L('안전재고','Страх.запас'), w:70 });
+  out.push({ k:'moq', t:'MOQ',                      w:54 });
+  return out;
 }
 function ptSubCols(){
   const ru=(lang==='ru'), L=(ko,rr)=>(ru?rr:ko);
   return [
-    { k:'i',   t:L('입고','ВХОД'),       w:58 },
-    { k:'o',   t:L('출고','ВЫХОД'),      w:58 },
-    { k:'u',   t:L('미출','Упущ.'),      w:58, off:1 },
-    { k:'k',   t:L('재고','ОСТ'),        w:58 },
-    { k:'z',   t:L('보유월','ЗАП'),      w:64 },
-    { k:'r6',  t:L('필요6','Тре 6м'),    w:62, off:1 },
-    { k:'r12', t:L('필요12','Тре 12м'),  w:62, off:1 },
-    { k:'b',   t:L('계산발주','Буд.ЗАК'), w:72 }
+    { k:'i',   t:L('입고','ВХОД'),            w:58 },
+    { k:'tr',  t:L('운송중','ТРАН'),          w:58 },
+    { k:'l1',  t:L('선적1','Отгр.1'),         w:66, off:1, lot:1 },
+    { k:'l2',  t:L('선적2','Отгр.2'),         w:66, off:1, lot:2 },
+    { k:'l3',  t:L('선적3','Отгр.3'),         w:66, off:1, lot:3 },
+    { k:'l4',  t:L('선적4','Отгр.4'),         w:66, off:1, lot:4 },
+    { k:'o',   t:L('출고','ВЫХОД'),           w:58 },
+    { k:'k',   t:L('재고','ОСТ'),             w:58 },
+    { k:'z',   t:L('보유월','ЗАП'),           w:62 },
+    { k:'sz',  t:L('기발주','СТ.ЗАК'),        w:58 },
+    { k:'nz',  t:L('신발주','НО.ЗАК'),        w:58 },
+    { k:'ov',  t:L('발주+운송 재고','ОСТ_ВХОД'), w:76 },
+    { k:'z2',  t:L('보유월(발주)','ЗАП_ВХОД'), w:66 },
+    { k:'r12', t:L('필요수량(12)','Буд.Тре 12'), w:72 },
+    { k:'r6',  t:L('필요수량(6)','Буд.Тре 6'),   w:70 },
+    { k:'b',   t:L('계산_발주','Буд.ЗАК'),     w:74 },
+    { k:'u',   t:L('미출','Упущ.'),           w:58, off:1 }
   ];
 }
 function ptColsMap(){
@@ -24957,7 +24976,6 @@ function ptUseSub(){ const m=ptColsMap();
   return ptSubCols().filter(c=>(m['m_'+c.k]===undefined ? !c.off : m['m_'+c.k]!==false)); }
 
 // ── 보이는 달 ──
-// 실적이 있는 마지막 달 — 설정값이 있으면 그것을, 없으면 올릴 때 잡아 둔 값
 function ptLastMonth(){
   const s=String(ptSet.last||'').replace(/\D/g,'');
   if(s.length===4 && !isNaN(ptMi(s))) return s;
@@ -24976,7 +24994,7 @@ function ptFromMonth(){
 function ptMonths(){
   const from=ptFromMonth(); if(!from) return [];
   const el=document.getElementById('ptSpan');
-  const n=Math.max(1, Math.min(24, parseInt(el?el.value:12,10)||12));
+  const n=Math.max(1, Math.min(24, parseInt(el?el.value:6,10)||6));
   const out=[]; for(let i=0;i<n;i++) out.push(ptMadd(from,i));
   return out;
 }
@@ -24990,12 +25008,15 @@ function ptShiftFrom(d){
 //   ① 예상출고 : 1년 전·2년 전 같은 달 앞뒤 3달의 (출고＋미출) 을 가중평균하고
 //                생산 중이면 증가율을, 아니면 0.9 를 곱한 뒤 3으로 나눈다.
 //   ② 재고     : 실적 달까지는 올린 값, 그 뒤는 (앞달재고＋입고－출고) 를 이어 간다.
-//   ③ 필요수량 : 다음 6달·12달 출고 합.
-//   ④ 보유월   : 재고를 6달(또는 12달) 평균 출고로 나눈 달 수.
-//   ⑤ 계산발주 : 안전재고·필요수량과 견주어 모자란 만큼을 MOQ 배수로 올린다.
+//   ③ ОСТ_ВХОД : 운송중＋재고＋기발주＋신발주.
+//   ④ 필요수량 : 다음 6달·12달 출고 합.
+//   ⑤ 보유월   : ЗАП 은 재고를, ЗАП_ВХОД 는 ОСТ_ВХОД 를 평균출고로 나눈 달 수.
+//   ⑥ 계산_발주 : 안전재고·필요수량과 견주어 모자란 만큼을 MOQ 배수로 올린다.
 function ptSum(map, m0, n){
   let s=0; for(let i=0;i<n;i++){ const v=map[ptMadd(m0,i)]; if(v) s+=Number(v)||0; } return s;
 }
+// wide=false → ЗАП(재고 기준, 6달 평균을 5로 나눈 값으로 본다)
+// wide=true  → ЗАП_ВХОД(발주·운송까지 더한 재고 기준, 6으로 나눈다)
 function ptHoldMonths(stk, r6, r12, wide){
   if(stk>0 && !r12) return { t:'sale0' };
   if(!stk && !r12 && !r6) return { t:'' };
@@ -25014,16 +25035,27 @@ function ptComputeAll(){
   const HORIZON=36;                        // 실적 달 뒤로 36달까지 미리 셈해 둔다
   ptRows.forEach(r=>{
     const o=Object.assign({}, r.o||{});    // 출고(실적＋예상)
-    const u=r.u||{}, inp=r.i||{}, ks=r.k||{};
-    // ① 예상출고 — 앞 달에서 셈한 값이 뒤 달 수식에 다시 들어가므로 달 차례대로
-    const on=(String(r.prod||'').trim().toUpperCase()==='O');
+    const inp=r.i||{}, ks=r.k||{}, tr=r.tr||{}, sz=r.sz||{}, nz=r.nz||{};
+    // ① 예상출고 — 달 차례대로(앞 달에서 셈한 값이 뒤 달 수식에 다시 들어간다).
+    //    대표품번 밑에 검색용 품번이 여러 줄이면 줄마다 반올림해 더한다 — 원본이 그렇게 한다.
+    const subs=(r.sub && r.sub.length)
+      ? r.sub
+      : [{ o:(r.o||{}), u:(r.u||{}), p:(r.prod||'') }];
+    const ext=subs.map(sx=>Object.assign({}, sx.o||{}));
+    const onArr=subs.map(sx=>(String(sx.p||r.prod||'').trim().toUpperCase()==='O'));
     for(let d=1; d<=HORIZON+12; d++){
       const mm=ptMc(li+d);
-      const a2=ptSum(o, ptMadd(mm,-25), 3) + ptSum(u, ptMadd(mm,-25), 3);
-      const a1=ptSum(o, ptMadd(mm,-13), 3) + ptSum(u, ptMadd(mm,-13), 3);
-      o[mm]=Math.round((a2*W2 + a1*W1) * (on?G:NG) / 3);
+      let tot=0;
+      for(let ix=0;ix<subs.length;ix++){
+        const so=ext[ix], su=subs[ix].u||{};
+        const a2=ptSum(so, ptMadd(mm,-25), 3) + ptSum(su, ptMadd(mm,-25), 3);
+        const a1=ptSum(so, ptMadd(mm,-13), 3) + ptSum(su, ptMadd(mm,-13), 3);
+        const v=Math.round((a2*W2 + a1*W1) * (onArr[ix]?G:NG) / 3);
+        so[mm]=v; tot+=v;
+      }
+      o[mm]=tot;
     }
-    // ② 재고 이어 가기
+    // ② 재고 이어 가기 (운송중·기발주·신발주는 아직 들어온 것이 아니므로 더하지 않는다)
     const k={};
     let cur=Number(ks[last])||0;
     for(let d=1; d<=HORIZON; d++){
@@ -25031,25 +25063,28 @@ function ptComputeAll(){
       cur=Math.max(0, cur + (Number(inp[mm])||0) - (Number(o[mm])||0));
       k[mm]=cur;
     }
-    // ③④⑤
-    const r6={}, r12={}, b={}, z={};
+    // ③~⑥
+    const r6={}, r12={}, b={}, z={}, z2={}, ov={};
     const ss=Number(r.ss)||0, moq=Math.max(1, Number(r.moq)||1);
     const stop=(v)=>{ const s=String(v||'').trim().toUpperCase(); return s==='O'||s==='△'||s==='▲'; };
-    const blocked=stop(r.nox)||stop(r.dan);
+    const blocked=stop(r.nox)||stop(r.dan)||(String(r.ne||'').trim()==='△');
     for(let d=-24; d<=HORIZON; d++){
       if(li+d<0) continue;
       const mm=ptMc(li+d);
       const s6=ptSum(o, ptMadd(mm,1), 6), s12=ptSum(o, ptMadd(mm,1), 12);
       r6[mm]=s6; r12[mm]=s12;
       const stk=(d<=0) ? (Number(ks[mm])||0) : (Number(k[mm])||0);
-      z[mm]=ptHoldMonths(stk, s6, s12, true);
+      const hold=(Number(tr[mm])||0) + stk + (Number(sz[mm])||0) + (Number(nz[mm])||0);
+      ov[mm]=hold;
+      z[mm]=ptHoldMonths(stk, s6, s12, false);
+      z2[mm]=ptHoldMonths(hold, s6, s12, true);
       let need;
       if(blocked) need=0;
-      else if(s6>=ss) need=(s6<stk)?0:(s6-stk);
-      else need=(ss>stk)?(ss-stk):0;
+      else if(s6>=ss) need=(s6<hold)?0:(s6-hold);
+      else need=(ss>hold)?(ss-hold):0;
       b[mm]=need>0 ? Math.ceil(need/moq)*moq : 0;
     }
-    m.set(r.pn, { o, k, z, r6, r12, b });
+    m.set(r.pn, { o, k, ov, z, z2, r6, r12, b });
   });
   ptCalc=m;
   return m;
@@ -25061,12 +25096,21 @@ function ptVal(r, key, mm){
   switch(key){
     case 'i':   return Number((r.i||{})[mm])||0;
     case 'u':   return Number((r.u||{})[mm])||0;
+    case 'tr':  return Number((r.tr||{})[mm])||0;
+    case 'sz':  return Number((r.sz||{})[mm])||0;
+    case 'nz':  return Number((r.nz||{})[mm])||0;
+    case 'l1': case 'l2': case 'l3': case 'l4': {
+      const a=(r.lot||{})[mm]; const j=Number(key.slice(1))-1;
+      return (a && a[j])?Number(a[j])||0:0;
+    }
     case 'o':   return ptIsFuture(mm) ? (c?Number(c.o[mm])||0:0) : (Number((r.o||{})[mm])||0);
     case 'k':   return ptIsFuture(mm) ? (c?Number(c.k[mm])||0:0) : (Number((r.k||{})[mm])||0);
+    case 'ov':  return c?Number(c.ov[mm])||0:0;
     case 'r6':  return c?Number(c.r6[mm])||0:0;
     case 'r12': return c?Number(c.r12[mm])||0:0;
     case 'b':   return c?Number(c.b[mm])||0:0;
     case 'z':   return c?(c.z[mm]||{t:''}):{t:''};
+    case 'z2':  return c?(c.z2[mm]||{t:''}):{t:''};
   }
   return 0;
 }
@@ -25083,19 +25127,21 @@ function ptNum(v){ const n=Number(v)||0; return n?n.toLocaleString('ru-RU'):'0';
 
 // ── 필터·정렬 (왼쪽 고정열만) ──
 function ptCellText(key, r){
+  if(key.slice(0,1)==='y' && key.length===5) return String(Number((r.y||{})[key.slice(1)])||0);
   switch(key){
-    case 'pn':   return String(r.pn||'');
-    case 'item': return String(r.item||'');
-    case 'spec': return String(r.spec||'');
-    case 'nmru': return String(r.nmru||'');
-    case 'tex':  return String(r.tex||'');
-    case 'erpn': return String(r.erpn||'');
-    case 'erps': return String(r.erps||'');
-    case 'nox':  return String(r.nox||'');
-    case 'dan':  return String(r.dan||'');
-    case 'prod': return String(r.prod||'');
-    case 'ss':   return String(Number(r.ss)||0);
-    case 'moq':  return String(Number(r.moq)||0);
+    case 'pn':     return String(r.pn||'');
+    case 'item':   return String(r.item||'');
+    case 'spec':   return String(r.spec||'');
+    case 'nmru':   return String(r.nmru||'');
+    case 'specru': return String(r.specru||'');
+    case 'tex':    return String(r.tex||'');
+    case 'erpn':   return String(r.erpn||'');
+    case 'erps':   return String(r.erps||'');
+    case 'nox':    return String(r.nox||'');
+    case 'dan':    return String(r.dan||'');
+    case 'ne':     return String(r.ne||'');
+    case 'ss':     return String(Number(r.ss)||0);
+    case 'moq':    return String(Number(r.moq)||0);
   }
   return '';
 }
@@ -25105,7 +25151,7 @@ function ptDistinct(key){
   return [...s].sort((a,b)=>{
     if(a==='') return 1; if(b==='') return -1;
     const na=Number(a), nb=Number(b);
-    if(!isNaN(na) && !isNaN(nb) && a!=='' && b!=='') return na-nb;
+    if(!isNaN(na) && !isNaN(nb)) return na-nb;
     return a.localeCompare(b,'ru');
   });
 }
@@ -25234,9 +25280,15 @@ function ptDebouncedRender(){ clearTimeout(_ptTimer); _ptTimer=setTimeout(()=>{ 
 function ptFiltered(){
   const kw=(document.getElementById('ptInput')?document.getElementById('ptInput').value:'').trim().toLowerCase();
   let rows=ptRows.slice();
-  if(kw) rows=rows.filter(r=>(r.pn+' '+r.item+' '+r.spec+' '+(r.nmru||'')+' '+(r.tex||'')
+  if(kw) rows=rows.filter(r=>(r.pn+' '+r.item+' '+r.spec+' '+(r.nmru||'')+' '+(r.specru||'')+' '+(r.tex||'')
                               +' '+(r.erpn||'')+' '+(r.erps||'')).toLowerCase().includes(kw));
   return ptApplySort(ptApplyFilters(rows));
+}
+// 선적 로트 칸의 이름표 — 그 달에 실린 인보이스 번호를 머리글에 보여 준다
+function ptLotLabel(mm, j, fallback){
+  const a=ptLotNames[mm];
+  const v=(a && a[j])?String(a[j]):'';
+  return v||fallback;
 }
 function renderPsiTest(){
   const pane=document.getElementById('pane-psitest'); if(!pane) return;
@@ -25245,7 +25297,6 @@ function renderPsiTest(){
   const rows=ptFiltered();
   const last=ptLastMonth();
 
-  // 맨 위 설명
   const note=document.getElementById('ptNote');
   if(note){
     note.style.display='';
@@ -25253,8 +25304,9 @@ function renderPsiTest(){
       +'font-size:10px;font-weight:700;background:'+col+';color:#fff">'+escapeHtml(t)+'</span>';
     if(!ptRows.length){
       note.innerHTML='<b style="color:var(--text)">'+escapeHtml(L('PSI 테스트','PSI тест'))+'</b> '
-        +escapeHtml(L('— 엑셀을 올리면 종합표를 사이트에서 다시 셈해 보여 줍니다. 시트 이름은 OUT·MISS·IN·STOCK·SS·MOQ.',
-                      '— загрузите Excel (листы OUT·MISS·IN·STOCK·SS·MOQ), и сводная таблица будет пересчитана здесь.'));
+        +escapeHtml(L('— 종합_Комплексная таблица 시트를 사이트에서 다시 셈해 보여 줍니다. '
+                     +'엑셀 업로드로 SUM·OUT·MISS·IN·STOCK·SS·MOQ 시트가 든 파일을 올려 주세요.',
+                      '— сводная таблица, пересчитанная здесь. Загрузите Excel с листами SUM·OUT·MISS·IN·STOCK·SS·MOQ.'));
     }else{
       note.innerHTML='<b style="color:var(--text)">'+escapeHtml(L('실적 마지막 달','Последний факт'))+' '
         +escapeHtml(ptMlabel(last||''))+'</b>'
@@ -25262,15 +25314,14 @@ function renderPsiTest(){
         +chip('var(--accent2)',L('예상','Прогноз'))
         +escapeHtml(L('그 뒤 달의 출고·재고는 셈한 값입니다','отгрузка и остаток после этого месяца — расчётные'))
         +'<span style="margin:0 10px;opacity:.5">|</span>'
-        +escapeHtml(L('가중치 2년전 '+ptSet.w2+' · 1년전 '+ptSet.w1+' · 증가율 '+ptSet.g+' · 미생산 '+ptSet.ng,
-                      'Веса: 2 года '+ptSet.w2+' · 1 год '+ptSet.w1+' · рост '+ptSet.g+' · без произв. '+ptSet.ng))
+        +escapeHtml(L('보유월·필요수량·발주+운송 재고·계산_발주는 늘 사이트에서 셈합니다',
+                      'ЗАП, Буд.Тре, ОСТ_ВХОД и Буд.ЗАК всегда считаются здесь'))
         +'<span style="margin:0 10px;opacity:.5">|</span>'
-        +escapeHtml(L('운송중·기발주·신발주는 이 파일에 없어 0 으로 봅니다',
-                      'Транзит и заказы в этом файле отсутствуют — приняты за 0'));
+        +escapeHtml(L('가중치 2년전 '+ptSet.w2+' · 1년전 '+ptSet.w1+' · 증가율 '+ptSet.g+' · 미생산 '+ptSet.ng,
+                      'Веса: 2 года '+ptSet.w2+' · 1 год '+ptSet.w1+' · рост '+ptSet.g+' · без произв. '+ptSet.ng));
     }
   }
 
-  // 열 너비
   const colsHtml=fix.map(c=>'<col style="width:'+c.w+'px">').join('')
     + months.map(()=>sub.map(s=>'<col style="width:'+s.w+'px">').join('')).join('');
   const cg=document.getElementById('ptColgroup'); if(cg) cg.innerHTML=colsHtml;
@@ -25291,8 +25342,11 @@ function renderPsiTest(){
             +'color:'+(fut?'var(--accent2)':'var(--text)')+'">'+escapeHtml(ptMlabel(mm))
             +(fut?' <span style="font-size:9px;opacity:.8">'+escapeHtml(L('예상','прогноз'))+'</span>':'')+'</th>';
         }).join('');
-    const r2=months.map(()=>sub.map((s,j)=>'<th style="'+thS+(j===0?';border-left:1px solid var(--border)':'')
-      +'">'+escapeHtml(s.t)+'</th>').join('')).join('');
+    const r2=months.map(mm=>sub.map((s,j)=>{
+        const txt=s.lot?ptLotLabel(mm, s.lot-1, s.t):s.t;
+        return '<th title="'+escapeHtml(txt)+'" style="'+thS+(j===0?';border-left:1px solid var(--border)':'')
+          +';overflow:hidden;text-overflow:ellipsis;max-width:'+s.w+'px">'+escapeHtml(txt)+'</th>';
+      }).join('')).join('');
     const nFlt=ptFilterCount(), sorted=!!_ptSort.key;
     const sumTxt=L('합계 '+rows.length.toLocaleString('ru-RU')+'개 품번',
                    'Итого '+rows.length.toLocaleString('ru-RU'));
@@ -25322,6 +25376,8 @@ function renderPsiTest(){
   if(empty) empty.style.display='none';
   const show=rows.slice(0, ptShown);
   const fixCell=(c,r,i)=>{
+    if(c.k.slice(0,1)==='y' && c.k.length===5)
+      return '<td style="'+tdS+';text-align:right;font-size:11px">'+ptNum((r.y||{})[c.k.slice(1)])+'</td>';
     switch(c.k){
       case 'no':   return '<td style="'+tdS+';text-align:center;color:var(--muted);font-size:11px">'+(i+1)+'</td>';
       case 'pn':   return '<td style="'+tdS+'"><span style="'+codeS+'">'+escapeHtml(r.pn||'')+'</span></td>';
@@ -25329,15 +25385,15 @@ function renderPsiTest(){
       case 'moq':  return '<td style="'+tdS+';text-align:right">'+ptNum(r[c.k])+'</td>';
       case 'nox':
       case 'dan':
-      case 'prod': return '<td style="'+tdS+';text-align:center">'+escapeHtml(String(r[c.k]||''))+'</td>';
+      case 'ne':   return '<td style="'+tdS+';text-align:center">'+escapeHtml(String(r[c.k]||''))+'</td>';
       default:     return '<td style="'+tdS+';word-break:break-word">'+escapeHtml(String(r[c.k]||''))+'</td>';
     }
   };
   const mCell=(s,r,mm,first)=>{
     const fut=ptIsFuture(mm);
     const bd=first?';border-left:1px solid var(--border)':'';
-    if(s.k==='z'){
-      const z=ptVal(r,'z',mm), txt=ptHoldText(z);
+    if(s.k==='z' || s.k==='z2'){
+      const z=ptVal(r,s.k,mm), txt=ptHoldText(z);
       const col=(z&&z.t==='short')?'#ef4444':((z&&z.t==='sale0')?'var(--muted)':'');
       return '<td style="'+tdS+bd+';text-align:right;font-size:11px'+(col?';color:'+col:'')+'">'+escapeHtml(txt)+'</td>';
     }
@@ -25384,7 +25440,7 @@ function ptViewOpen(){
   box.innerHTML='<div style="font-size:11px;color:var(--muted);margin:0 2px 5px">'+escapeHtml(L('왼쪽 고정열','Левые столбцы'))+'</div>'
     + ptFixCols().filter(c=>!c.fix).map(c=>line(c.k, c.t, (m[c.k]===undefined?!c.off:m[c.k]!==false))).join('')
     + '<div style="font-size:11px;color:var(--muted);margin:8px 2px 5px;border-top:1px solid var(--border);padding-top:7px">'
-    + escapeHtml(L('달마다 보일 값','Показатели месяца'))+'</div>'
+    + escapeHtml(L('달마다 보일 칸','Показатели месяца'))+'</div>'
     + ptSubCols().map(c=>line('m_'+c.k, c.t, (m['m_'+c.k]===undefined?!c.off:m['m_'+c.k]!==false))).join('');
   document.body.appendChild(box);
   box.querySelectorAll('.ptv').forEach(ch=> ch.onchange=()=>{
@@ -25451,21 +25507,41 @@ function ptSetOpen(){
 // ══ 담기·읽기 (kt_psi_cfg 400 / 401~) ═════════════════════════════════════
 function ptPackRow(r){
   const o={ p:r.pn };
-  ['item','spec','nmru','tex','erpn','erps','nox','dan','prod'].forEach(k=>{ if(r[k]) o[k]=r[k]; });
+  ['item','spec','nmru','specru','tex','erpn','erps','nox','dan','ne','prod'].forEach(k=>{ if(r[k]) o[k]=r[k]; });
   if(r.ss) o.ss=r.ss;
   if(r.moq && r.moq!==1) o.moq=r.moq;
-  ['o','u','i','k'].forEach(k=>{
+  const yy={}; Object.keys(r.y||{}).forEach(k=>{ const v=Number(r.y[k])||0; if(v) yy[k]=v; });
+  if(Object.keys(yy).length) o.y=yy;
+  ['o','u','i','k','tr','sz','nz'].forEach(k=>{
     const src=r[k]||{}, out={};
     Object.keys(src).forEach(mm=>{ const v=Number(src[mm])||0; if(v) out[mm]=v; });
     if(Object.keys(out).length) o[k]=out;
   });
+  const lot={};
+  Object.keys(r.lot||{}).forEach(mm=>{
+    const a=(r.lot[mm]||[]).map(v=>Number(v)||0);
+    if(a.some(v=>v)) lot[mm]=a;
+  });
+  if(Object.keys(lot).length) o.lot=lot;
+  // 검색용 품번이 둘 이상인 대표품번만 줄별 출고·미출을 함께 담는다(예상출고 반올림용)
+  if(r.sub && r.sub.length>1){
+    o.s=r.sub.map(sx=>{
+      const e={};
+      ['o','u'].forEach(kk=>{ const src=sx[kk]||{}, out={};
+        Object.keys(src).forEach(mm=>{ const v=Number(src[mm])||0; if(v) out[mm]=v; });
+        if(Object.keys(out).length) e[kk]=out; });
+      if(sx.p) e.p=sx.p;
+      return e;
+    });
+  }
   return o;
 }
 function ptUnpackRow(o){
-  return { pn:String(o.p||''), item:o.item||'', spec:o.spec||'', nmru:o.nmru||'', tex:o.tex||'',
-           erpn:o.erpn||'', erps:o.erps||'', nox:o.nox||'', dan:o.dan||'', prod:o.prod||'',
-           ss:Number(o.ss)||0, moq:Number(o.moq)||1,
-           o:o.o||{}, u:o.u||{}, i:o.i||{}, k:o.k||{} };
+  return { pn:String(o.p||''), item:o.item||'', spec:o.spec||'', nmru:o.nmru||'', specru:o.specru||'',
+           tex:o.tex||'', erpn:o.erpn||'', erps:o.erps||'', nox:o.nox||'', dan:o.dan||'', ne:o.ne||'',
+           prod:o.prod||'', ss:Number(o.ss)||0, moq:Number(o.moq)||1, y:o.y||{},
+           o:o.o||{}, u:o.u||{}, i:o.i||{}, k:o.k||{}, tr:o.tr||{}, sz:o.sz||{}, nz:o.nz||{}, lot:o.lot||{},
+           sub:(Array.isArray(o.s)?o.s.map(e=>({ o:e.o||{}, u:e.u||{}, p:e.p||'' })):[]) };
 }
 async function loadPsiTest(force){
   if(_ptLoaded && !force) return ptRows;
@@ -25478,6 +25554,7 @@ async function loadPsiTest(force){
       if(idx){
         ptMeta={ last:String(idx.last||''), at:String(idx.at||''), file:String(idx.file||'') };
         if(idx.set && typeof idx.set==='object') ptSet=Object.assign({ w2:0.2,w1:0.8,g:1.3,ng:0.9,last:'' }, idx.set);
+        if(idx.lots && typeof idx.lots==='object') ptLotNames=idx.lots;
         const n=Math.min(PT_MAXCHUNK, Number(idx.chunks)||0);
         for(let i=0;i<n;i++){
           const { data:d2 }=await sb.from('kt_psi_cfg').select('cfg').eq('id',PT_CHUNK_ID0+i).maybeSingle();
@@ -25496,7 +25573,7 @@ async function savePtIndex(){
   const chunks=ptRows.length?Math.ceil(ptRows.length/PT_CHUNK):0;
   const { error }=await sb.from('kt_psi_cfg').upsert(
     { id:PT_IDX_ID, cfg:{ chunks, total:ptRows.length, last:ptMeta.last, at:ptMeta.at||now,
-                          file:ptMeta.file, set:ptSet }, updated_at:now }, { onConflict:'id' });
+                          file:ptMeta.file, set:ptSet, lots:ptLotNames }, updated_at:now }, { onConflict:'id' });
   if(error) throw new Error(error.message||error.code);
 }
 async function savePsiTest(){
@@ -25524,12 +25601,13 @@ async function savePsiTest(){
 function ptPickSheet(wb, kind){
   const names=wb.SheetNames||[];
   const test={
-    MISS : /^miss$/i,  OUT : /^out$/i,  IN : /^in$/i,
-    STOCK: /^stock$/i, SS  : /^ss$/i,   MOQ: /^moq$/i
+    SUM:/^sum$/i, MISS:/^miss$/i, OUT:/^out$/i, IN:/^in$/i,
+    STOCK:/^stock$/i, SS:/^ss$/i, MOQ:/^moq$/i
   }[kind];
   let n=names.find(x=>test.test(String(x).trim()));
   if(n) return n;
   const alt={
+    SUM  : /종합|комплексн/i,
     MISS : /미출|упущ/i,
     OUT  : /출고|выход/i,
     IN   : /입고|вход/i,
@@ -25537,7 +25615,6 @@ function ptPickSheet(wb, kind){
     SS   : /safety|안전/i,
     MOQ  : /moq|포장단위/i
   }[kind];
-  // 미출이 '출고' 에 걸리지 않도록 미출을 먼저 걸러 낸다
   const pool=(kind==='OUT') ? names.filter(x=>!/미출|упущ/i.test(String(x))) : names;
   return pool.find(x=>alt.test(String(x)))||null;
 }
@@ -25575,9 +25652,9 @@ function ptScan(aoa, pnPat){
   out.cols={
     item: find(/^품목$/), spec: find(/^규격$/), nmru: find(/^НАИМЕНОВАНИЕ$/i),
     tex:  find(/ТЕХНИЧЕСКИЕ|ТЕХ\./i), erpn: find(/^ERP품명$/i), erps: find(/^ERP규격$/i),
-    dan:  find(/^단종$/), prod: find(/생산되고|생산여부/), nox: find(/수출\s*불가/)
+    dan:  find(/^단종$/), prod: find(/생산되고|생산여부/), nox: find(/수출\s*불가/),
+    sub:  find(/^\[품번\]\s*검색용$/)
   };
-  // 달 열 — 머리글 어느 줄에 있든 찾는다(안전재고 시트는 윗줄에 달이 있다)
   for(let r=0;r<top;r++){
     const row=aoa[r]||[]; const got=[];
     for(let c=0;c<row.length;c++){ const mm=ptMonthOf(row[c]); if(mm) got.push([c,mm]); }
@@ -25597,33 +25674,38 @@ async function handlePsiTestUpload(ev){
   catch(e){ alert(L('엑셀을 읽지 못했습니다.','Не удалось прочитать файл.')); return; }
 
   const names={};
-  ['OUT','MISS','IN','STOCK','SS','MOQ'].forEach(k=>{ names[k]=ptPickSheet(wb,k); });
+  ['SUM','OUT','MISS','IN','STOCK','SS','MOQ'].forEach(k=>{ names[k]=ptPickSheet(wb,k); });
   if(!names.OUT){
-    alert(L('출고(OUT) 시트를 찾지 못했습니다.\n시트 이름이 OUT·MISS·IN·STOCK·SS·MOQ 인 파일을 올려 주세요.',
-            'Лист OUT не найден. Нужны листы OUT·MISS·IN·STOCK·SS·MOQ.'));
+    alert(L('출고(OUT) 시트를 찾지 못했습니다.\n시트 이름이 SUM·OUT·MISS·IN·STOCK·SS·MOQ 인 파일을 올려 주세요.',
+            'Лист OUT не найден. Нужны листы SUM·OUT·MISS·IN·STOCK·SS·MOQ.'));
     return;
   }
   const PN=/^\[품번\]\s*대표$/;
   const byPn=new Map();
   const want=(pn)=>{
     const k=normPN(pn); if(!k) return null;
-    if(!byPn.has(k)) byPn.set(k, { pn:k, item:'', spec:'', nmru:'', tex:'', erpn:'', erps:'',
-                                   nox:'', dan:'', prod:'', ss:0, moq:1, o:{}, u:{}, i:{}, k:{} });
+    if(!byPn.has(k)) byPn.set(k, { pn:k, item:'', spec:'', nmru:'', specru:'', tex:'', erpn:'', erps:'',
+                                   nox:'', dan:'', ne:'', prod:'', ss:0, moq:1, y:{},
+                                   o:{}, u:{}, i:{}, k:{}, tr:{}, sz:{}, nz:{}, lot:{},
+                                   sub:[], subm:{} });
     return byPn.get(k);
   };
-  // ① 출고 — 왼쪽 설명열도 여기서 가져온다
+  // ① 입고·출고·미출·재고 — 달마다 한 열씩 늘어선 시트들
+  //    한 대표품번 밑에 검색용 품번이 여러 줄인 것이 있다. 예상출고는 줄마다 반올림한 뒤
+  //    더해야 종합 시트(피벗 합계)와 같아지므로, 줄 단위 출고·미출을 따로 챙겨 둔다.
   const feed=(sheet, slot, withInfo)=>{
     if(!sheet) return 0;
     const aoa=ptAoa(wb, sheet);
     const s=ptScan(aoa, PN);
     if(s.hdr<0 || !s.months.length) return 0;
+    const keepSub=(slot==='o'||slot==='u');
     let n=0;
     for(let r=s.hdr+1;r<aoa.length;r++){
       const row=aoa[r]||[];
       const rec=want(row[s.pn]); if(!rec) continue;
       n++;
+      const g=(k)=>{ const c=s.cols[k]; return (c>=0)?ptTxt(row[c]):''; };
       if(withInfo){
-        const g=(k)=>{ const c=s.cols[k]; return (c>=0)?ptTxt(row[c]):''; };
         if(!rec.item) rec.item=g('item');
         if(!rec.spec) rec.spec=g('spec');
         if(!rec.nmru) rec.nmru=g('nmru');
@@ -25633,8 +25715,19 @@ async function handlePsiTestUpload(ev){
         if(!rec.dan)  rec.dan=g('dan');
         if(!rec.prod) rec.prod=g('prod');
       }
+      let sb=null;
+      if(keepSub){
+        const sk=(s.cols.sub>=0?ptTxt(row[s.cols.sub]):'')||(rec.pn+'#'+rec.sub.length);
+        sb=rec.subm[sk];
+        if(!sb){ sb={ o:{}, u:{}, p:'' }; rec.subm[sk]=sb; rec.sub.push(sb); }
+        if(withInfo && !sb.p) sb.p=g('prod');
+      }
       const box=rec[slot];
-      s.months.forEach(p=>{ const v=ptNumOf(row[p[0]]); if(v) box[p[1]]=(box[p[1]]||0)+v; });
+      s.months.forEach(p=>{
+        const v=ptNumOf(row[p[0]]); if(!v) return;
+        box[p[1]]=(box[p[1]]||0)+v;
+        if(sb) sb[slot][p[1]]=(sb[slot][p[1]]||0)+v;
+      });
     }
     return n;
   };
@@ -25643,7 +25736,71 @@ async function handlePsiTestUpload(ev){
   feed(names.IN,'i',false);
   feed(names.STOCK,'k',false);
 
-  // ② 안전재고·수출불가 — SafetyStock 시트
+  // ② 종합 시트 — 운송중·선적 로트·기발주·신발주와 왼쪽 설명열
+  //    달 묶음은 16칸이 보통이지만 선적 로트가 하나 더 붙은 달은 17칸이다.
+  //    그래서 묶음 너비를 미리 박지 않고, 러시아어 이름표로 속열을 가린다.
+  let nSum=0; ptLotNames={};
+  if(names.SUM){
+    const aoa=ptAoa(wb, names.SUM);
+    let hk=-1, pnC=-1;
+    for(let r=0;r<Math.min(aoa.length,8) && hk<0;r++){
+      const row=aoa[r]||[];
+      for(let c=0;c<row.length;c++){ if(PN.test(ptTxt(row[c]))){ hk=r; pnC=c; break; } }
+    }
+    if(hk>=2){
+      const mRow=aoa[hk-2]||[], rRow=aoa[hk-1]||[], kRow=aoa[hk]||[];
+      // 왼쪽 설명열
+      const fnd=(pat,row)=>{ const H=row||kRow; for(let c=0;c<H.length;c++){ if(pat.test(ptTxt(H[c]))) return c; } return -1; };
+      const cNox=fnd(/수출\s*불가/), cDan=fnd(/^단종$/), cNe=fnd(/Не нужны/i, rRow);
+      const cNm=fnd(/^НАИМЕНОВАНИЕ$/i, rRow), cTex=fnd(/ТЕХНИЧЕСКИЕ/i, rRow);
+      const cSpecRu=(cNm>=0 && cTex>cNm+1)?(cNm+1):-1;     // НАИМЕНОВАНИЕ 와 ТЕХ 사이의 이름 없는 칸
+      const cYear={};
+      PT_YEARS.forEach(y=>{ for(let c=0;c<rRow.length;c++){ if(ptTxt(rRow[c])===y && cYear[y]===undefined){ cYear[y]=c; break; } } });
+      // 달 묶음 — 머리글 줄에서 YYMM 을 찾고, 다음 묶음 앞까지를 한 묶음으로 본다
+      const starts=[];
+      for(let c=0;c<mRow.length;c++){ const mm=ptMonthOf(mRow[c]); if(mm) starts.push([c,mm]); }
+      const groups=starts.map((p,j)=>{
+        const end=(j+1<starts.length)?starts[j+1][0]:(p[0]+16);
+        if(end-p[0]<10) return null;                        // 옛 4칸 양식은 건너뛴다
+        const g={ m:p[1], i:-1, tr:-1, o:-1, k:-1, sz:-1, nz:-1, lots:[], names:[] };
+        for(let c=p[0];c<end;c++){
+          const t=ptTxt(rRow[c]);
+          if(t==='ВХОД') g.i=c;
+          else if(t==='ТРАН') g.tr=c;
+          else if(t==='ВЫХОД') g.o=c;
+          else if(t==='ОСТ') g.k=c;
+          else if(t==='СТ.ЗАК') g.sz=c;
+          else if(t==='НО.ЗАК') g.nz=c;
+          else if(g.tr>=0 && g.o<0 && c>g.tr){ g.lots.push(c); g.names.push(ptTxt(kRow[c])); }
+        }
+        return g;
+      }).filter(Boolean);
+      groups.forEach(g=>{ if(g.lots.length) ptLotNames[g.m]=g.names.slice(0,4); });
+      for(let r=hk+1;r<aoa.length;r++){
+        const row=aoa[r]||[];
+        const rec=want(row[pnC]); if(!rec) continue;
+        nSum++;
+        // 계산_발주는 이 세 칸을 보고 0 으로 눌러 버리므로, 종합 시트 값을 그대로 쓴다.
+        // (출고 시트의 단종과 값이 다르다 — 종합은 부품리스트를 따로 세어 쓴다)
+        if(cNox>=0) rec.nox=ptTxt(row[cNox]);
+        if(cDan>=0) rec.dan=ptTxt(row[cDan]);
+        if(cNe>=0)  rec.ne=ptTxt(row[cNe]);
+        if(cSpecRu>=0) rec.specru=ptTxt(row[cSpecRu]);
+        PT_YEARS.forEach(y=>{ const c=cYear[y]; if(c>=0){ const v=ptNumOf(row[c]); if(v) rec.y[y]=v; } });
+        groups.forEach(g=>{
+          const tr=(g.tr>=0)?ptNumOf(row[g.tr]):0;  if(tr) rec.tr[g.m]=tr;
+          const sz=(g.sz>=0)?ptNumOf(row[g.sz]):0;  if(sz) rec.sz[g.m]=sz;
+          const nz=(g.nz>=0)?ptNumOf(row[g.nz]):0;  if(nz) rec.nz[g.m]=nz;
+          if(g.lots.length){
+            const a=g.lots.slice(0,4).map(c=>ptNumOf(row[c]));
+            if(a.some(v=>v)) rec.lot[g.m]=a;
+          }
+        });
+      }
+    }
+  }
+
+  // ③ 안전재고 — SafetyStock 시트
   if(names.SS){
     const aoa=ptAoa(wb, names.SS);
     const s=ptScan(aoa, PN);
@@ -25656,12 +25813,15 @@ async function handlePsiTestUpload(ev){
         const k=normPN(row[s.pn]); if(!k) continue;
         const rec=byPn.get(k); if(!rec) continue;
         if(ssCol>=0) rec.ss=ptNumOf(row[ssCol]);
-        if(s.cols.nox>=0 && !rec.nox) rec.nox=ptTxt(row[s.cols.nox]);
-        if(s.cols.dan>=0 && !rec.dan) rec.dan=ptTxt(row[s.cols.dan]);
+        // 수출불가·단종은 종합 시트 값이 기준이다. 종합이 없을 때만 여기서 채운다.
+        if(!names.SUM){
+          if(s.cols.nox>=0 && !rec.nox) rec.nox=ptTxt(row[s.cols.nox]);
+          if(s.cols.dan>=0 && !rec.dan) rec.dan=ptTxt(row[s.cols.dan]);
+        }
       }
     }
   }
-  // ③ MOQ — 품목(품명) 이름으로 맞춘다
+  // ④ MOQ — 품목(품명) 이름으로 맞춘다
   const moqMap=new Map();
   if(names.MOQ){
     const aoa=ptAoa(wb, names.MOQ);
@@ -25688,12 +25848,19 @@ async function handlePsiTestUpload(ev){
 
   if(!byPn.size){ alert(L('읽을 줄이 없습니다.','Нет строк для чтения.')); return; }
 
-  // ④ 실적 마지막 달 — 출고가 한 줄이라도 있는 마지막 달
-  let lastM='';
-  byPn.forEach(rec=>{ Object.keys(rec.o).forEach(mm=>{
-    if(!rec.o[mm]) return;
-    if(!lastM || ptMi(mm)>ptMi(lastM)) lastM=mm;
-  }); });
+  // ⑤ 실적 마지막 달
+  //    출고 시트에는 앞으로의 예상까지 수식으로 들어 있어 '마지막 출고' 는 실적이 아니다.
+  //    미출(Упущенные)은 실제로 못 준 수량이라 실적이 있는 달에만 적힌다 — 이것을 끝으로 본다.
+  //    미출이 아예 없으면 입고, 그것도 없으면 출고로 물러선다.
+  const lastOf=(slot)=>{
+    let v='';
+    byPn.forEach(rec=>{ const m=rec[slot]||{}; Object.keys(m).forEach(mm=>{
+      if(!m[mm]) return;
+      if(!v || ptMi(mm)>ptMi(v)) v=mm;
+    }); });
+    return v;
+  };
+  const lastM=lastOf('u') || lastOf('i') || lastOf('o');
 
   ptRows=[...byPn.values()].sort((a,b)=>a.pn.localeCompare(b.pn));
   ptMeta={ last:lastM, at:new Date().toISOString(), file:file.name };
@@ -25705,7 +25872,9 @@ async function handlePsiTestUpload(ev){
 
   try{
     await savePsiTest();
-    alert(L('올렸습니다.\n품번 '+ptRows.length.toLocaleString('ru-RU')+'개 · 출고 시트 '+nOut.toLocaleString('ru-RU')+'줄'
+    alert(L('올렸습니다.\n품번 '+ptRows.length.toLocaleString('ru-RU')+'개'
+            +' · 출고 시트 '+nOut.toLocaleString('ru-RU')+'줄'
+            +' · 종합 시트 '+nSum.toLocaleString('ru-RU')+'줄'
             +'\n실적 마지막 달 '+(lastM?ptMlabel(lastM):'-'),
             'Загружено: '+ptRows.length.toLocaleString('ru-RU')+' артикулов.\nПоследний факт: '+(lastM?ptMlabel(lastM):'-')));
   }catch(e){
@@ -25719,7 +25888,7 @@ async function ptClear(){
   if(!canEditPsi()){ alert(L('권한이 없습니다.','Нет прав.')); return; }
   if(!ptRows.length){ alert(L('지울 자료가 없습니다.','Нет данных.')); return; }
   if(!confirm(L('올린 PSI 테스트 자료를 모두 지웁니다. 계속할까요?','Удалить все данные PSI-теста?'))) return;
-  ptRows=[]; ptMeta={ last:'', at:'', file:'' }; ptCalc=null;
+  ptRows=[]; ptMeta={ last:'', at:'', file:'' }; ptLotNames={}; ptCalc=null;
   ptShown=200; _ptFilters={}; _ptSort={key:null,dir:'asc'};
   renderPsiTest();
   try{ await savePsiTest(); }catch(e){ console.error(e); }
@@ -25732,15 +25901,16 @@ async function downloadPsiTest(){
   if(!rows.length){ alert(L('내려받을 자료가 없습니다.','Нет данных для выгрузки.')); return; }
   const fix=ptUseFix(), sub=ptUseSub(), months=ptMonths();
   const head1=fix.map(c=>c.t).concat(...months.map(mm=>sub.map((s,j)=>j===0?ptMlabel(mm):'')));
-  const head2=fix.map(()=>'').concat(...months.map(()=>sub.map(s=>s.t)));
+  const head2=fix.map(()=>'').concat(...months.map(mm=>sub.map(s=>s.lot?ptLotLabel(mm,s.lot-1,s.t):s.t)));
   const body=rows.map((r,i)=>{
     const a=fix.map(c=>{
       if(c.k==='no') return i+1;
+      if(c.k.slice(0,1)==='y' && c.k.length===5) return Number((r.y||{})[c.k.slice(1)])||0;
       if(c.k==='ss'||c.k==='moq') return Number(r[c.k])||0;
       return String(r[c.k]||'');
     });
     months.forEach(mm=>sub.forEach(s=>{
-      if(s.k==='z') a.push(ptHoldText(ptVal(r,'z',mm)));
+      if(s.k==='z'||s.k==='z2') a.push(ptHoldText(ptVal(r,s.k,mm)));
       else a.push(ptVal(r,s.k,mm));
     }));
     return a;
