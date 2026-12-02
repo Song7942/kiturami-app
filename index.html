@@ -25347,6 +25347,40 @@ function renderPsiTest(){
         return '<th title="'+escapeHtml(txt)+'" style="'+thS+(j===0?';border-left:1px solid var(--border)':'')
           +';overflow:hidden;text-overflow:ellipsis;max-width:'+s.w+'px">'+escapeHtml(txt)+'</th>';
       }).join('')).join('');
+    // ── 머리글 밑 합계줄 ──
+    //   지금 걸러 놓은 줄 전부를 더한다(더 보기로 아직 안 펼친 줄도 센다).
+    //   보유월은 달 수라 더해도 뜻이 없으므로 줄표로 둔다.
+    const sumFix={}, sumMon={};
+    fix.forEach(c=>{ if(c.k==='ss'||c.k==='moq'||(c.k.slice(0,1)==='y'&&c.k.length===5)) sumFix[c.k]=0; });
+    const noSum=(k)=>(k==='z'||k==='z2');
+    months.forEach(mm=>sub.forEach(s=>{ if(!noSum(s.k)) sumMon[mm+'|'+s.k]=0; }));
+    rows.forEach(r=>{
+      Object.keys(sumFix).forEach(k=>{
+        sumFix[k]+=(k.slice(0,1)==='y'&&k.length===5)
+          ? (Number((r.y||{})[k.slice(1)])||0)
+          : (Number(r[k])||0);
+      });
+      months.forEach(mm=>sub.forEach(s=>{
+        if(noSum(s.k)) return;
+        sumMon[mm+'|'+s.k]+=Number(ptVal(r,s.k,mm))||0;
+      }));
+    });
+    const tS=thS+';font-weight:700;background:var(--surface);color:var(--text)';
+    const r3=fix.map(c=>{
+        if(c.k==='no') return '<th style="'+tS+';text-align:center;font-size:10px;color:var(--muted)">'
+          +escapeHtml(L('합계','Итого'))+'</th>';
+        if(c.k==='pn') return '<th style="'+tS+';text-align:left;font-size:11px">'
+          +escapeHtml(rows.length.toLocaleString('ru-RU')+(ru?'':'개'))+'</th>';
+        if(sumFix[c.k]!==undefined) return '<th style="'+tS+';text-align:right">'+ptNum(sumFix[c.k])+'</th>';
+        return '<th style="'+tS+'"></th>';
+      }).join('')
+      + months.map(mm=>sub.map((s,j)=>{
+          const bd=(j===0)?';border-left:1px solid var(--border)':'';
+          if(noSum(s.k)) return '<th style="'+tS+bd+';text-align:right;color:var(--muted);opacity:.5">—</th>';
+          const v=sumMon[mm+'|'+s.k];
+          const col=(s.k==='b'&&v>0)?';color:#22c55e':(ptIsFuture(mm)&&(s.k==='o'||s.k==='k')?';color:var(--accent2)':'');
+          return '<th style="'+tS+bd+';text-align:right'+col+'">'+ptNum(v)+'</th>';
+        }).join('')).join('');
     const nFlt=ptFilterCount(), sorted=!!_ptSort.key;
     const sumTxt=L('합계 '+rows.length.toLocaleString('ru-RU')+'개 품번',
                    'Итого '+rows.length.toLocaleString('ru-RU'));
@@ -25355,7 +25389,7 @@ function renderPsiTest(){
          +escapeHtml(L((nFlt?('필터 '+nFlt+'개'):'정렬')+' 걸림 · 모두 해제',
                        (nFlt?('Фильтров: '+nFlt):'Сортировка')+' · сбросить'))+'</span>')
       : '';
-    thead.innerHTML='<tr>'+r1+'</tr><tr>'+r2+'</tr>'
+    thead.innerHTML='<tr>'+r1+'</tr><tr>'+r2+'</tr><tr>'+r3+'</tr>'
       +'<tr><th colspan="'+total+'" style="'+thS+';font-weight:700;background:var(--surface);text-align:right">'
       +escapeHtml(sumTxt)+fltTxt+'</th></tr>';
   }
