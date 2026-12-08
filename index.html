@@ -13672,10 +13672,13 @@ function poInvTd(r, tdS, field, ed){
     return '<span style="color:var(--muted)"> × </span>'
       + cell(i,'q',v,'color:var(--muted)'+(e.imp?';font-style:italic;opacity:.7':''),
              e.imp ? '공급수량에서 가져온 수량입니다.\n분할해 나갔으면 인보이스마다 수량을 적어 주세요.'
-                   : '적어 둔 수량입니다. 비우면 공급수량에서 가져옵니다.'); };
+                   : '적어 둔 수량입니다. 비우면 공급수량에서 가져옵니다.\n'
+                     +'인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.'); };
+  // 인보이스 번호는 길어도 칸 안에서 접는다(RUMOSKRUS261105,1105A 처럼 두 장을 묶어 적기도 한다)
+  const iS='max-width:100%;white-space:normal;word-break:break-all';
   const body=list.map((x,i)=>(field==='sail')
       ? cell(i,'d',x.d||'')
-      : (cell(i,'i',x.i)+qtd(i))
+      : (cell(i,'i',x.i,iS)+qtd(i))
     ).join('<br>');
   // 선적일 칸 — 인보이스가 아직 하나도 없는 줄에도 날짜를 바로 적을 수 있게 빈 칸을 둔다.
   //   적은 날짜로 인보이스가 딱 하나 잡히면 번호까지 같이 채운다(onPoSailNewBlur).
@@ -13692,13 +13695,14 @@ function poInvTd(r, tdS, field, ed){
     ? ((list.length?'<br>':'')
        +'<span contenteditable="true" class="po-sp-ed po-sp-add" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
        +' data-ph="'+escapeHtml(list.length?'＋ 인보이스 추가':'＋ 인보이스')+'"'
-       +' title="'+escapeHtml('인보이스 번호를 적습니다. 수량·선적일도 같이 적어도 됩니다 —\n예: RUMOSKRUS261004 10 2026-10-25\n전에 적어 둔 번호면 선적일이 저절로 따라옵니다.')+'"'
+       +' title="'+escapeHtml('인보이스 번호를 적습니다. 수량·선적일도 같이 적어도 됩니다 —\n예: RUMOSKRUS261004 10 2026-10-25\n전에 적어 둔 번호면 선적일이 저절로 따라옵니다.\n인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.')+'"'
        +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
        +' onblur="onPoInvNewBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
        +' style="display:inline-block;min-width:60px;min-height:13px"></span>')
     : '');
   if(!list.length && !add) return '<td style="'+tdS+'"></td>';
-  return '<td style="'+tdS+';font-size:10px'+(dim?';color:var(--muted)':'')+'"'
+  return '<td style="'+tdS+';font-size:10px;overflow-wrap:anywhere'
+    +(field==='inv'?';word-break:break-all;line-height:1.35':'')+(dim?';color:var(--muted)':'')+'"'
     +(tip?(' title="'+escapeHtml(tip)+'"'):'')+'>'+body+add+'</td>';
 }
 // 적어 둔 인보이스 내역을 그대로 담는다(수량은 기록일 뿐, 공급수량은 건드리지 않는다)
@@ -13715,6 +13719,32 @@ function poInvSet(cha, pn, list){
     _poInvNone[k]=1;
   }
   savePoMan();
+}
+// ── 인보이스 수량 → 공급수량 ──────────────────────────────
+//   인보이스마다 수량을 다 적어 두었으면 공급수량을 그 합으로 맞춘다(분할 선적).
+//   · 한 줄이라도 수량을 비워 두었으면 그 줄이 공급수량에서 가져가는 자리라 건드리지 않는다
+//   · 손으로 고친 자리로 적어 둔다(바탕색) — 인보이스로 다시 셈해도 그대로 남는다
+async function poSupplySync(cha, pn){
+  const k=poManKey(cha,pn);
+  const L=_poInvOf[k];
+  if(!Array.isArray(L) || !L.length) return false;
+  if(L.some(x=>!(Number(x.q)>0))) return false;
+  const sum=L.reduce((s,x)=>s+Math.round(Number(x.q)||0),0);
+  const row=(poData||[]).find(x=>String(x.cha)===String(cha) && normPN(x.pn)===normPN(pn));
+  if(!row) return false;
+  const was=Math.round(Number(row.supplied)||0);
+  if(was===sum) return false;
+  row.supplied=sum;
+  const { error }=await sb.from('kt_po').upsert(
+    { cha:row.cha, pn:row.pn, mon:row.mon, qty:row.qty, supplied:row.supplied, updated_at:new Date().toISOString() },
+    {onConflict:'cha,pn'});
+  if(error){ row.supplied=was;
+    alert((lang==='ru'?'Ошибка сохранения':'공급수량을 저장하지 못했습니다')+'\n['+(error.message||error.code)+']');
+    return false; }
+  _poMan[k]=1; savePoMan();
+  ktHistAdd('po.supplied', cha+'|'+pn, String(was), String(sum), '(인보이스 수량)');
+  _poLastEdit=new Date().toISOString();
+  return true;
 }
 // ── 인보이스 ↔ 선적일 짝 ──────────────────────────────────
 //   한 인보이스는 선적일이 하나다. 어느 줄에 한 번 적어 두면 다른 줄에서 번호만 적어도 날짜가 따라온다.
@@ -13766,7 +13796,14 @@ async function onPoInvBlur(el){
   const before=String(el.getAttribute('data-pnorig')||'');
   let txt=String(el.textContent||'').trim();
   if(f==='d') txt=poSailNorm(txt);
-  if(txt===before.trim()) return;
+  if(txt===before.trim()){
+    // 고친 것이 없어도 적어 둔 수량과 공급수량이 어긋나 있으면 이때 맞춘다 —
+    //   전에 적어 둔 줄은 수량 칸을 눌렀다 빠져나오기만 해도 공급수량이 따라온다.
+    if(f==='q' && (((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))
+       && await poSupplySync(cha, pn)){
+      renderPO(); if(typeof poSimRefresh==='function') poSimRefresh(); }
+    return;
+  }
   if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))){ el.textContent=before; return; }
   // 화면에 보이던 그대로를 바탕으로 고친다(선적 자료에서 짐작해 보여 준 것도 이때 적어 둔다).
   //   다만 짐작한 줄의 수량은 가져오지 않는다 — 그 수량은 그 인보이스에 실린 품번 전체 몫이라
@@ -13799,7 +13836,10 @@ async function onPoInvBlur(el){
       savePoMan(); poInvDateClear();
     }
   }
+  // 수량을 적었거나 줄을 지웠으면 공급수량을 인보이스 합으로 맞춘다
+  if(f==='q' || (f==='i' && !txt)) await poSupplySync(cha, pn);
   renderPO();
+  if(typeof poSimRefresh==='function') poSimRefresh();
 }
 // 빈 줄에 적었을 때 — '번호 수량 날짜' 를 함께 받는다(수량·날짜는 없어도 된다)
 async function onPoInvNewBlur(el){
@@ -13831,7 +13871,9 @@ async function onPoInvNewBlur(el){
   poInvSet(cha, pn, cur);
   poInvDateClear();
   ktHistAdd('po.inv', cha+'|'+pn, '', inv+(qty?(' × '+qty):'')+(d?(' · '+d):''));
+  if(qty) await poSupplySync(cha, pn);        // 수량까지 적었으면 공급수량을 인보이스 합으로
   renderPO();
+  if(typeof poSimRefresh==='function') poSimRefresh();
 }
 // 선적일 칸 빈 자리에 날짜만 적었을 때 — 인보이스가 아직 없는 줄도 선적일을 적을 수 있다.
 //   · 그 날짜로 적힌 인보이스가 딱 하나면 번호까지 같이 채운다
