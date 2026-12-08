@@ -13592,7 +13592,7 @@ function poInvEntries(r){
   });
   return out.sort((a,b)=>String(a.d).localeCompare(String(b.d)));
 }
-function poInvText(r){ return poInvEntries(r).map(x=>x.i+((x.exact&&x.q)?(' × '+x.q):'')).join(', '); }
+function poInvText(r){ return poInvEntries(r).map(x=>x.i+((x.exact&&x.q)?(' × '+x.q):'')).filter(Boolean).join(', '); }
 // 그 인보이스가 지금 몇 줄·몇 개로 적혀 있나. '이미 넣었나' 는 적어 둔 표시가 아니라
 //   지금 줄에 남아 있는 기록으로 본다 — 되돌리기로 수량을 물렸으면 기록도 함께 사라지므로
 //   다시 올릴 때 괜히 '이미 반영했다' 고 묻지 않는다.
@@ -13610,9 +13610,16 @@ function poInvOfPrune(){
   const sup={}; (poData||[]).forEach(r=>{ sup[poManKey(r.cha,r.pn)]=Math.round(Number(r.supplied)||0); });
   Object.keys(_poInvOf||{}).forEach(k=>{
     const have=sup[k];
-    if(have==null || have<=0){ delete _poInvOf[k]; return; }   // 되돌려 0 이 된 줄은 기록도 지운다
+    // 수량 없이 선적일만 적어 둔 줄은 공급수량과 상관없는 적바림이라 그대로 둔다
+    const note=x=>(!(Number(x.q)>0) && String(x.d||'').trim());
+    if(have==null || have<=0){                               // 되돌려 0 이 된 줄은 기록도 지운다
+      const n=(_poInvOf[k]||[]).filter(note).map(x=>({ i:x.i, d:x.d, q:0 }));
+      if(n.length) _poInvOf[k]=n; else delete _poInvOf[k];
+      return; }
     let left=have; const keep=[];
-    (_poInvOf[k]||[]).forEach(x=>{ const q=Number(x.q)||0; if(left<=0 || q<=0) return;
+    (_poInvOf[k]||[]).forEach(x=>{ const q=Number(x.q)||0;
+      if(q<=0){ if(note(x)) keep.push({ i:x.i, d:x.d, q:0 }); return; }
+      if(left<=0) return;
       const take=Math.min(q, left); keep.push({ i:x.i, d:x.d, q:take }); left-=take; });
     if(keep.length) _poInvOf[k]=keep; else delete _poInvOf[k];
   });
@@ -13623,13 +13630,16 @@ function poInvTd(r, tdS, field, ed){
   const list=poInvEntries(r);
   const dim=(list.length && !list[0].exact);
   const tip=list.length
-    ? (list.map(x=>x.i+(x.d?(' · '+x.d):'')+(x.q?(' · '+x.q.toLocaleString()+'개'):'')).join('\n')
+    ? (list.map(x=>[x.i, x.d, (x.q?(x.q.toLocaleString()+'개'):'')].filter(Boolean).join(' · ')).join('\n')
        + (dim ? '\n(상업송장을 올려 넣은 줄이 아니라, 그 품번이 실린 인보이스입니다)' : ''))
     : '';
   // 인보이스 칸에는 그 줄이 그 인보이스로 받은 수량까지 함께 적는다.
   //   한 품번이 여러 차수에 걸쳐 있으면 차수마다 받은 몫이 다르므로(5개·10개 …) 수량이 있어야 뜻이 통한다.
+  // 선적일이 비어 있는 줄은 '날짜' 라고 흐리게 보여 준다 — 적을 자리가 있다는 뜻
   const cell=(i,f,v)=> ed
-    ? ('<span contenteditable="true" class="po-sp-ed" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
+    ? ('<span contenteditable="true" class="po-sp-ed'+((f==='d'&&!v)?' po-sp-add':'')+'"'
+       +((f==='d'&&!v)?(' data-ph="'+escapeHtml('날짜')+'"'):'')
+       +' data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
        +' data-ivi="'+i+'" data-ivf="'+f+'" data-pnorig="'+escapeHtml(v)+'"'
        +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
        +' onblur="onPoInvBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}">'+escapeHtml(v)+'</span>')
@@ -13638,8 +13648,18 @@ function poInvTd(r, tdS, field, ed){
       ? cell(i,'d',x.d||'')
       : (cell(i,'i',x.i)+((x.exact && x.q)?('<span style="color:var(--muted)"> × '+x.q.toLocaleString()+'</span>'):''))
     ).join('<br>');
+  // 선적일 칸 — 인보이스가 아직 하나도 없는 줄에도 날짜를 바로 적을 수 있게 빈 칸을 둔다.
+  //   적은 날짜로 인보이스가 딱 하나 잡히면 번호까지 같이 채운다(onPoSailNewBlur).
+  const addSail=(ed && field==='sail' && !list.length)
+    ? ('<span contenteditable="true" class="po-sp-ed po-sp-add" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
+       +' data-ph="'+escapeHtml('＋ 선적일')+'"'
+       +' title="'+escapeHtml('선적일을 적습니다 — 예: 2026-10-25 · 261025\n전에 적어 둔 선적일이면 인보이스 번호가 저절로 따라옵니다.')+'"'
+       +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
+       +' onblur="onPoSailNewBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+       +' style="display:inline-block;min-width:54px;min-height:13px"></span>')
+    : '';
   // 인보이스 칸 맨 아래에 빈 줄 — 여기에 적으면 한 장이 더 붙는다
-  const add=(ed && field==='inv')
+  const add=addSail || ((ed && field==='inv')
     ? ((list.length?'<br>':'')
        +'<span contenteditable="true" class="po-sp-ed po-sp-add" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
        +' data-ph="'+escapeHtml(list.length?'＋ 인보이스 추가':'＋ 인보이스')+'"'
@@ -13647,7 +13667,7 @@ function poInvTd(r, tdS, field, ed){
        +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
        +' onblur="onPoInvNewBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
        +' style="display:inline-block;min-width:60px;min-height:13px"></span>')
-    : '';
+    : '');
   if(!list.length && !add) return '<td style="'+tdS+'"></td>';
   return '<td style="'+tdS+';font-size:10px'+(dim?';color:var(--muted)':'')+'"'
     +(tip?(' title="'+escapeHtml(tip)+'"'):'')+'>'+body+add+'</td>';
@@ -13655,9 +13675,10 @@ function poInvTd(r, tdS, field, ed){
 // 적어 둔 인보이스 내역을 그대로 담는다(수량은 기록일 뿐, 공급수량은 건드리지 않는다)
 function poInvSet(cha, pn, list){
   const k=poManKey(cha,pn);
-  const clean=(list||[]).filter(x=>x && String(x.i||'').trim());
+  // 선적일만 적어 둔 줄도 그대로 담는다 — 인보이스 번호는 나중에 적어도 된다
+  const clean=(list||[]).filter(x=>x && (String(x.i||'').trim() || String(x.d||'').trim()));
   if(clean.length){
-    _poInvOf[k]=clean.map(x=>({ i:String(x.i).trim().toUpperCase(), d:String(x.d||''), q:Math.max(0,Math.round(Number(x.q)||0)) }));
+    _poInvOf[k]=clean.map(x=>({ i:String(x.i||'').trim().toUpperCase(), d:String(x.d||''), q:Math.max(0,Math.round(Number(x.q)||0)) }));
     delete _poInvNone[k];
   }else{
     // 다 지웠으면 '없음' 으로 적어 둔다 — 안 그러면 선적 자료에서 짐작한 번호가 도로 올라온다
@@ -13776,6 +13797,26 @@ async function onPoInvNewBlur(el){
   poInvSet(cha, pn, cur);
   poInvDateClear();
   ktHistAdd('po.inv', cha+'|'+pn, '', inv+(qty?(' × '+qty):'')+(d?(' · '+d):''));
+  renderPO();
+}
+// 선적일 칸 빈 자리에 날짜만 적었을 때 — 인보이스가 아직 없는 줄도 선적일을 적을 수 있다.
+//   · 그 날짜로 적힌 인보이스가 딱 하나면 번호까지 같이 채운다
+//   · 아니면 날짜만 적어 둔다(인보이스 번호는 옆 칸에서 나중에 적으면 된다)
+async function onPoSailNewBlur(el){
+  const s=String(el.textContent||'').trim();
+  el.textContent='';
+  if(!s) return;
+  if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))) return;
+  const cha=String(el.getAttribute('data-pocha')||''), pn=String(el.getAttribute('data-popn')||'');
+  const d=poSailNorm(s);
+  if(!d) return;
+  const cur=poInvEntries({cha, pn, supplied:1}).map(x=>({i:x.i, d:x.d, q:x.q}));
+  const j=cur.findIndex(x=>!String(x.d||'').trim());     // 날짜가 빈 줄이 있으면 거기에 채운다
+  if(j>=0) cur[j].d=d;
+  else cur.push({ i:poInvByDate(d), d:d, q:0 });
+  poInvSet(cha, pn, cur);
+  poInvDateClear();
+  ktHistAdd('po.inv', cha+'|'+pn, '', d);
   renderPO();
 }
 // 한 줄에서 그 열의 값(거르개·정렬이 쓰는 기준값). 화면에 찍히는 글자와 같게 맞춘다.
