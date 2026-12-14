@@ -18746,20 +18746,25 @@ function downloadPnChk(){
   XLSX.writeFile(wb, xlsxName('품번확인','Проверка_артикулов'));
 }
 async function loadPnChkTab(){
-  if(!PN_DATA.length) await loadPNOverrides();
-  if(typeof loadPnSpecs==='function'){ try{ await loadPnSpecs(); }catch(e){} }
-  if(typeof loadPnAlt==='function'){ try{ await loadPnAlt(); }catch(e){} }           // 대체품목
-  if(typeof loadExportCtrl==='function'){ try{ await loadExportCtrl(); }catch(e){} } // 수출제한
-  // 공급가격 여부를 보려면 가격정보(계산식·환율)가 있어야 한다
-  if(typeof poCanSeeSupply==='function' && poCanSeeSupply()){
-    try{
-      const need=[loadSupplyRub(true)];
-      if(typeof loadPriceCalc==='function' && !(priceCalcData||[]).length) need.push(loadPriceCalc());
-      await Promise.all(need);
-    }catch(e){ console.warn('공급가 자료', e); }
-    if(typeof poSupplyClear==='function') poSupplyClear();
-  }
+  // 들어오자마자 화면부터 그린다. 품번·단종·수출제한 자료는 들어올 때 이미 받아 두므로,
+  //   탭을 열 때마다 다시 받으면 화면이 몇 초씩 늦게 떴다. 없는 것만, 그것도 뒤에서 받는다.
   renderPnChk();
+  const need=[], tag=[];
+  if(!PN_DATA.length){ need.push(loadPNOverrides()); tag.push('pn'); }
+  if(typeof loadPnSpecs==='function' && !_pnSpec.size){ need.push(loadPnSpecs()); tag.push('spec'); }
+  if(typeof loadPnAlt==='function' && !_pnAltLoaded) need.push(loadPnAlt());            // 대체품목
+  if(typeof loadExportCtrl==='function' && !_exportLoaded) need.push(loadExportCtrl()); // 수출제한
+  // 공급가격 여부를 보려면 가격정보(계산식·환율)가 있어야 한다.
+  //   공급가는 내 컴퓨터에서 방금 보낸 값이 바로 보여야 해 다시 읽되, 1분 안이면 건너뛴다.
+  if(typeof poCanSeeSupply==='function' && poCanSeeSupply()){
+    if(!ldFresh('pnchkSup')){ need.push(loadSupplyRub(true)); tag.push('sup'); }
+    if(typeof loadPriceCalc==='function' && !(priceCalcData||[]).length) need.push(loadPriceCalc());
+  }
+  if(!need.length) return;                       // 받을 것이 없으면 그대로 둔다(다시 그리지도 않는다)
+  try{ await Promise.all(need); }catch(e){ console.warn('품번확인 자료', e); }
+  if(tag.indexOf('sup')>=0){ ldMark('pnchkSup'); if(typeof poSupplyClear==='function') poSupplyClear(); }
+  if(tag.indexOf('pn')>=0) _pnChkMap=null;       // 품번 자료가 뒤늦게 왔으면 찾기표를 다시 만든다
+  if(ktPaneOn('pane-pnchk')) renderPnChk();      // 그새 다른 탭으로 옮겼으면 그리지 않는다
 }
 // ══════════════════════════════════════════
 // 안전재고 — 통합문서 SafetyStock 시트의 L·M 열
