@@ -6169,12 +6169,11 @@ async function handleBomRevUpload(wb){
   const nk=s=>String(s==null?'':s).replace(/\s+/g,'').toLowerCase();
   for(const sn of wb.SheetNames){
     const a=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false});
-    let hdr=-1, cLv=-1, cPn=-1, cSp=-1, cNm=-1, cAc=-1;
+    let hdr=-1, cLv=-1, cPn=-1, cSp=-1, cNm=-1;
     for(let r=0;r<Math.min(a.length,10) && hdr<0;r++){
       const row=(a[r]||[]).map(nk);
       const lv=row.indexOf('level'), pn=row.indexOf('품목코드'), sp=row.indexOf('규격');
-      if(lv>=0 && pn>=0 && sp>=0){ hdr=r; cLv=lv; cPn=pn; cSp=sp; cNm=row.indexOf('품목명');
-        cAc=row.indexOf('품목계정'); }     // 제품·반제품을 가리는 열(없어도 된다)
+      if(lv>=0 && pn>=0 && sp>=0){ hdr=r; cLv=lv; cPn=pn; cSp=sp; cNm=row.indexOf('품목명'); }
     }
     if(hdr<0) continue;
     // 묶음 가르기: level 이 '0' 인 줄이 부품, 그 아래가 완제품
@@ -6186,38 +6185,28 @@ async function handleBomRevUpload(wb){
       if(!pn) continue;
       if(lv==='0' || lv===''){ cur={ base:pn, name:String(w[cNm]||'').trim(), models:[] }; groups.push(cur); continue; }
       if(!cur) continue;
-      cur.models.push({ p:pn, n:String(w[cSp]==null?'':w[cSp]).trim(),
-                        nm:(cNm>=0?String(w[cNm]==null?'':w[cNm]).trim():''),
-                        acct:(cAc>=0?String(w[cAc]==null?'':w[cAc]).trim():'') });
+      cur.models.push({ p:pn, n:String(w[cSp]==null?'':w[cSp]).trim() });
     }
     if(!groups.some(g=>g.models.length)) continue;
 
     if(!PN_DATA.length) await loadPNOverrides();
     if(typeof loadPnMdl==='function') await loadPnMdl();
     if(typeof loadProd==='function' && !(typeof prodData!=='undefined' && prodData.length)) await loadProd();
-    // 완제품만 적는다.
-    //   · 제품목록에 있는 모델은 그대로 적는다
-    //   · 제품목록에 없어도 '품목계정 = 제품' 이면 파일에 적힌 이름(규격·품목명)으로 적는다
-    //     — 수출용·CIS 판처럼 제품목록에 아직 안 올린 모델도 적용모델에는 남아야 한다
-    //   · 품목계정이 제품이 아닌 줄(반제품·원재료 …)만 뺀다. 그 열이 없으면 모두 받는다.
-    let dropped=0, newNm=0; const dropEx=[];
+    // 제품목록에 없는 모델은 뺀다 — 적용모델은 제품목록에 있는 완제품만 다룬다
+    let dropped=0; const dropEx=[];
     groups.forEach(g=>{
-      const keep=[];
-      g.models.forEach(m=>{
-        const pname=prodNameOf(m.p);
-        if(!pname && m.acct && m.acct!=='제품'){
-          dropped++; if(dropEx.length<5) dropEx.push(m.p); return; }
-        if(!pname) newNm++;
-        keep.push({ p:m.p, n:(m.n||m.nm||pname||'') });
-      });
+      const keep=g.models.filter(m=>prodNameOf(m.p));
+      dropped+=g.models.length-keep.length;
+      g.models.filter(m=>!prodNameOf(m.p)).forEach(m=>{ if(dropEx.length<5) dropEx.push(m.p); });
       g.models=keep;
     });
     const real=groups.filter(g=>g.models.length);
     if(!real.length){
-      return ru?('В файле нет ни одного изделия.')
-               :('파일에 완제품 줄이 없어 올리지 않았습니다.\n'
-                 +'품목계정이 제품이 아닌 줄 '+dropped+'개만 들어 있습니다'
-                 +(dropEx.length?(': '+dropEx.map(normBadgePN).join(', ')+(dropped>dropEx.length?' 외':'')):''));
+      return ru?('В списке изделий нет ни одной модели из файла.')
+               :('제품목록에 있는 모델이 하나도 없어 올리지 않았습니다.\n'
+                 +'파일의 완제품 '+dropped+'개가 제품목록에 없습니다'
+                 +(dropEx.length?(': '+dropEx.map(normBadgePN).join(', ')+(dropped>dropEx.length?' 외':'')):'')
+                 +'\n\n제품목록 화면에 먼저 올려 주세요.');
     }
     // 올린 부품을 품번조회의 호환품번에서 찾는다
     const hit=[], miss=[];
@@ -6245,7 +6234,7 @@ async function handleBomRevUpload(wb){
     if(!add){
       return ru?'Нечего добавлять.'
                :('새로 더할 모델이 없습니다 — 파일의 모델이 모두 이미 적혀 있습니다.'
-                 +(dropped?('\n(제품이 아니어서 뺀 줄 '+dropped+'개)'):''));
+                 +(dropped?('\n(제품목록에 없어 뺀 모델 '+dropped+'개)'):''));
     }
     if(!confirm((ru?'Добавить в «Модели (новое)»?':'적용모델(신규)에 더합니다. (지금 적힌 모델은 지우지 않습니다)')+'\n\n'
       + hit.filter(g=>g.add.length).slice(0,6).map(g=>'· '+normBadgePN(g.base)+(g.name?(' ('+g.name+')'):'')
@@ -6253,9 +6242,8 @@ async function handleBomRevUpload(wb){
           +'\n   '+g.add.slice(0,3).map(m=>normBadgePN(m.p)+(m.n?(' '+m.n):'')).join('\n   ')
           +(g.add.length>3?'\n   …':'')).join('\n')
       + (hit.length>6?('\n… 그 밖 '+(hit.length-6)+'개'):'')
-      + (dropped?('\n\n※ 제품이 아니어서 뺀 줄 '+dropped+'개'
+      + (dropped?('\n\n※ 제품목록에 없어 뺀 모델 '+dropped+'개'
                   +(dropEx.length?(': '+dropEx.map(normBadgePN).join(', ')+(dropped>dropEx.length?' 외':'')):'')):'')
-      + (newNm?('\n※ 제품목록에 없는 모델 '+newNm+'개는 파일에 적힌 이름으로 넣습니다'):'')
       + (miss.length?('\n\n※ 품번조회에 없어 건너뜀: '+miss.slice(0,5).map(normBadgePN).join(', ')+(miss.length>5?' 외':'')):'')
       + '\n\n계속할까요?')) return (ru?'Отменено.':'취소했습니다.');
 
@@ -6266,8 +6254,7 @@ async function handleBomRevUpload(wb){
     if(typeof ktAfterPnEdit==='function') ktAfterPnEdit();
     return (ru?('Готово: '+hit.length+' / '+tot)
              :('적용모델(신규)에 더했습니다 — 품목 '+hit.filter(g=>g.add.length).length+'개 · 새 모델 '+tot+'개'
-               +(newNm?('\n제품목록에 없는 모델 '+newNm+'개는 파일에 적힌 이름으로 넣었습니다'):'')
-               +(dropped?('\n제품이 아니어서 뺀 줄 '+dropped+'개'
+               +(dropped?('\n제품목록에 없어 뺀 모델 '+dropped+'개'
                           +(dropEx.length?(': '+dropEx.map(normBadgePN).join(', ')+(dropped>dropEx.length?' 외':'')):'')):'')
                +(miss.length?('\n품번조회에 없어 건너뛴 품번 '+miss.length+'개: '+miss.slice(0,5).map(normBadgePN).join(', ')+(miss.length>5?' 외':'')):'')));
   }
