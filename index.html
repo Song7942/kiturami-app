@@ -4309,6 +4309,15 @@ function toYMD(v){
   const m=String(v).trim().match(/^(\d{4})[-.\/](\d{1,2})[-.\/](\d{1,2})/);
   return m?(m[1]+'-'+p(+m[2])+'-'+p(+m[3])):'';
 }
+// 품번조회 한 줄이 수출제한인지. 호환품번 단위로 펼쳐 보므로 그 줄의 호환품번을 본다.
+//   호환품번이 하나도 없는 품목은 대장에 올릴 품번 자체가 없다 → 빈칸이 아니라 수출제한 O.
+//   (전에는 '아무 호환품번도 제한이 아니다' 가 되어 수출 가능처럼 빈칸으로 보였다)
+function pnRowExportRestricted(r){
+  if(!r) return true;
+  if(r._split) return normPN(r._compat) ? isExportRestricted(r._compat) : true;
+  const cs=((r.compats)||[]).filter(c=>normPN(c));
+  return cs.length ? cs.some(isExportRestricted) : true;
+}
 function isExportRestricted(pn){
   if(!_exportLoaded) return false;
   const p=normPN(pn); if(!p) return false;
@@ -5082,7 +5091,7 @@ function pnColText(key, r){
     case 'mdl': return pnMdlText(r.rep);
     case 'mdl_name': return pnMdlNameText(r.rep);
     case 'applied_models': return r.applied_models||'';
-    case 'export_ctrl': return r._split ? (isExportRestricted(r._compat)?'O':'') : ((r.compats||[]).some(isExportRestricted)?'O':'');
+    case 'export_ctrl': return pnRowExportRestricted(r)?'O':'';
   }
   if(key&&key.indexOf('m:')===0){ const mk=key.slice(2); const md=(_partsModels(r.rep)||{}); return md[mk]?'O':''; }
   return '';
@@ -5158,7 +5167,7 @@ function pnCellHtml(col, r, ctx){
     const h=(col.key==='alt_name')?{cls:'',badge:''}:pnCellHist(r.rep, col.key==='alt_qty'?'altq':'alt');
     const badge=h.badge?`<span style="position:absolute;right:1px;top:0;line-height:1">${h.badge}</span>`:'';
     return _pnTd(col, out.join('')+badge, h.cls.trim(), bl+'font-size:11px;position:relative'); }
-  if(col.key==='export_ctrl'){ const on = r._split ? isExportRestricted(r._compat) : (r.compats||[]).some(isExportRestricted);
+  if(col.key==='export_ctrl'){ const on = pnRowExportRestricted(r);
     return _pnTd(col, on?'<span style="color:#ef4444;font-weight:700;font-size:12px">O</span>':'', 'center', 'text-align:center'); }
   switch(col.key){
     case 'name': {
