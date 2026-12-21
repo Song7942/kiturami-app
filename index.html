@@ -1680,6 +1680,7 @@ td.price-man input{border-color:#f97316!important;color:#9a3412!important;font-w
         <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
         <span id="i18n-po-view">보기</span>
       </button>
+      <div class="count-badge" id="poBadge"></div>
       <button class="dl-btn" id="poResetManualBtn" onclick="poResetManual()" title="손으로 고친 공급수량을 인보이스 기준으로 되돌립니다">
         <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/></svg>
         <span id="i18n-po-manual">수기 초기화</span>
@@ -14205,6 +14206,16 @@ function renderPO(){
   rows.sort((a,b)=> (a.cha===b.cha) ? String(a.pn).localeCompare(String(b.pn)) : String(a.cha).localeCompare(String(b.cha)));
   rows=poApplySort(rows);                // 머리글 정렬을 골랐으면 그 차례로
   _poFiltered=rows;
+  // 화면에 보이는 줄 수와, 그 안에 든 발주코드(품번) 종류 — 한 품번이 차수마다 한 줄씩 나오므로 둘이 다를 수 있다
+  { const badge=document.getElementById('poBadge');
+    if(badge){
+      const kinds=new Set(); rows.forEach(r=>{ const p=String(r.pn||'').trim(); if(p) kinds.add(p.toUpperCase()); });
+      badge.innerHTML = (kinds.size===rows.length)
+        ? ('<b>'+rows.length+'</b>'+L('줄',' стр.'))
+        : ('<b>'+rows.length+'</b>'+L('줄 · 품번 ',' стр. · ')+'<b>'+kinds.size+'</b>'+L('종',' арт.'));
+      badge.title = L('화면에 보이는 줄 수 · 그 안에 든 발주코드(품번) 종류',
+                      'Строк на экране · уникальных кодов заказа');
+    } }
 
   const thS='padding:6px 5px;text-align:center;vertical-align:middle;position:sticky;top:0;z-index:3;'
     + 'background:var(--surface2);font-size:11px;white-space:nowrap;border-bottom:1px solid var(--border)';
