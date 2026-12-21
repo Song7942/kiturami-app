@@ -4885,9 +4885,11 @@ async function onPnAltQtyBlur(el){
   recordPNHistory(rep, 'altq', (ents[i].p+' '+oldV).trim(), (ents[i].p+' '+v).trim());
   ktAfterPnEdit();
 }
-function cspecEdit(compat, f, val){
+// 호환품번 단위 값을 적는 칸. 그 줄의 대표품번도 달아 둔다 —
+//   호환품번이 하나도 없는 줄에서는 적을 품번이 없어, 품명·규격만은 대표품번 쪽에 담아야 한다.
+function cspecEdit(compat, f, val, rep){
   const v=escapeHtml(val||''), raw=escapeHtml(compat||'');
-  return `<span contenteditable="true" class="pn-edit" data-pncompat="${raw}" data-pnfield="cspec:${f}" data-pnorig="${v}" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()" onblur="onPNCellBlur(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" style="display:inline-block;min-width:20px;outline:none;border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">${v}</span>`;
+  return `<span contenteditable="true" class="pn-edit" data-pnrep="${escapeHtml(rep||'')}" data-pncompat="${raw}" data-pnfield="cspec:${f}" data-pnorig="${v}" onclick="event.stopPropagation()" onmousedown="event.stopPropagation()" onblur="onPNCellBlur(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}" style="display:inline-block;min-width:20px;outline:none;border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">${v}</span>`;
 }
 function pnSplitKey(){ return 'kt_pnSplit:'+(_pnUid()||'anon'); }
 function pnSplitPref(){ try{ const v=localStorage.getItem(pnSplitKey()); return v===null ? true : v==='1'; }catch(e){ return true; } }   // 기본: 항상 분리
@@ -5173,14 +5175,14 @@ function pnCellHtml(col, r, ctx){
   switch(col.key){
     case 'name': {
       if(isKo && r._split){ const dn=((pnSpecOf(r._compat)||{}).name)||r.name_ko||''; const h=HC('name');
-        const inner=(isMaster?cspecEdit(r._compat,'name',dn):hlPN(dn,kw))+h.badge;
+        const inner=(isMaster?cspecEdit(r._compat,'name',dn,r.rep):hlPN(dn,kw))+h.badge;
         return _pnTd(col, inner, (h.cls+' pn-wrap').trim(), 'font-weight:500;font-size:11px'); }
       const h=H(isKo?'name_ko':'name_ru');
       const inner=(isMaster?ed(r.rep,isKo?'name_ko':'name_ru',isKo?r.name_ko:r.name_ru):(isKo?hlPN(r.name_ko,kw):hlPN(r.name_ru||r.name_ko,kw)))+h.badge;
       return _pnTd(col, inner, (h.cls+' pn-wrap').trim(), 'font-weight:500;font-size:11px'); }
     case 'spec': {
       if(r._split){ const ds=((pnSpecOf(r._compat)||{}).spec)||r.spec||''; const h=HC('spec');
-        const inner=(isMaster?cspecEdit(r._compat,'spec',ds):hlPN(ds,kw))+h.badge;
+        const inner=(isMaster?cspecEdit(r._compat,'spec',ds,r.rep):hlPN(ds,kw))+h.badge;
         return _pnTd(col, inner, (h.cls+' pn-wrap').trim(), 'font-size:11px;color:var(--muted)'); }
       const h=H('spec'); const inner=(isMaster?ed(r.rep,'spec',r.spec):hlPN(r.spec,kw))+h.badge;
       return _pnTd(col, inner, (h.cls+' pn-wrap').trim(), 'font-size:11px;color:var(--muted)'); }
@@ -5213,12 +5215,12 @@ function pnCellHtml(col, r, ctx){
       return _pnTd(col, inner, h.cls.trim(), 'font-size:11px'); }
     case 'nw': case 'gw': case 'cbm': { const val=pnSpecVal(r,col.key);
       if(r._split){ const h=HC(col.key);
-        const inner=(isMaster?cspecEdit(r._compat,col.key,val):escapeHtml(val))+h.badge;
+        const inner=(isMaster?cspecEdit(r._compat,col.key,val,r.rep):escapeHtml(val))+h.badge;
         return _pnTd(col, inner, h.cls.trim(), 'text-align:right;padding:0 6px;font-size:11px;color:var(--muted)'); }
       return _pnTd(col, escapeHtml(val), '', 'text-align:right;padding:0 6px;font-size:11px;color:var(--muted)'); }
     case 'note': { const val=pnSpecVal(r,'dan');
       if(r._split){ const h=HC('dan');
-        const inner=(isMaster?cspecEdit(r._compat,'dan',val):escapeHtml(val))+h.badge;
+        const inner=(isMaster?cspecEdit(r._compat,'dan',val,r.rep):escapeHtml(val))+h.badge;
         return _pnTd(col, inner, h.cls.trim(), 'font-size:11px;color:var(--muted);text-align:center'); }
       return _pnTd(col, escapeHtml(val), '', 'font-size:11px;color:var(--muted);text-align:center'); }
     case 'out': case 'ship': {
@@ -6073,11 +6075,28 @@ async function onPNCellBlur(el){
   // 대체품목: 한 칸에 여러 품번. kt_psi_cfg(id=100)에 호환품번을 열쇠로 모아 둔다.
   if(field==='alt'){ return await onPnAltBlur(el); }
   if(field==='altq'){ return await onPnAltQtyBlur(el); }
-  // 호환품번 단위 값(N/W·G/W·CBM·단종) 편집 → kt_pn_specs(품번 키)에 저장.
+  // 호환품번 단위 값(품명·규격·N/W·G/W·CBM·단종) 편집 → kt_pn_specs(품번 키)에 저장.
   if(field && field.indexOf('cspec:')===0){
-    const f=field.slice(6);   // nw|gw|cbm|dan
+    const f=field.slice(6);   // nw|gw|cbm|dan|name|spec
     const key=normPN(el.getAttribute('data-pncompat')||'');
-    if(!key){ el.textContent=el.getAttribute('data-pnorig')||''; return; }
+    // 호환품번이 하나도 없는 줄 — 품번 단위로 적을 자리가 없다.
+    //   품명·규격은 품목 자체의 값이므로 대표품번 쪽(kt_pn_overrides)에 담는다.
+    //   N/W·G/W·CBM·단종은 품번마다 다른 값이라 적을 품번이 생기기 전에는 담을 자리가 없다.
+    if(!key){
+      const rp=String(el.getAttribute('data-pnrep')||'').trim();
+      if(rp && (f==='name' || f==='spec')){
+        const oldV0=el.getAttribute('data-pnorig')||'';
+        const res=await savePNCell(rp, (f==='name'?'name_ko':'spec'), val);
+        if(res && res.ok){ el.setAttribute('data-pnorig', val); el.textContent=val; ktAfterPnEdit(); return; }
+        el.textContent=oldV0; return;
+      }
+      if(!rp || !(f==='name'||f==='spec')){
+        alert(lang==='ru'
+          ? 'В этой строке нет совместимого артикула — записывать некуда. Сначала впишите артикул.'
+          : '이 줄에는 호환품번이 없어 적을 자리가 없습니다. 호환품번을 먼저 적어 주세요.');
+      }
+      el.textContent=el.getAttribute('data-pnorig')||''; return;
+    }
     const cur=Object.assign({nw:'',gw:'',cbm:'',dan:''}, _pnSpec.get(key)||{});
     cur[f]=val;
     const { error }=await sb.from('kt_pn_specs').upsert({ pn:key, [f]:val },{ onConflict:'pn' });
@@ -22183,10 +22202,10 @@ function renderPSI(){
                    //   (대표품번 줄을 감췄을 때만 첫 호환품번 줄에 옮겨 적는다)
                    final:((hideG&&ki===0&&r.final)?('<span class="c">'+escapeHtml(normBadgePN(r.final))+'</span>'):''),
                    compat:(ED?pnCompatEdit(g.rep, r._compat):('<span class="c">'+escapeHtml(normBadgePN(r._compat))+'</span>')),
-                   note:(ED?cspecEdit(r._compat,'dan',pnColText('note',r)):escapeHtml(pnColText('note',r))),
+                   note:(ED?cspecEdit(r._compat,'dan',pnColText('note',r),g.rep):escapeHtml(pnColText('note',r))),
                    exp:psiColText('exp',r),
-                   name:(ED?cspecEdit(r._compat,'name',pnColText('name',r)):escapeHtml(pnColText('name',r))),
-                   spec:(ED?cspecEdit(r._compat,'spec',pnColText('spec',r)):escapeHtml(pnColText('spec',r))) };
+                   name:(ED?cspecEdit(r._compat,'name',pnColText('name',r),g.rep):escapeHtml(pnColText('name',r))),
+                   spec:(ED?cspecEdit(r._compat,'spec',pnColText('spec',r),g.rep):escapeHtml(pnColText('spec',r))) };
       const kFix=FX.map((d,k)=>'<td class="'+kCls[d.k]+fxCls(k)+'">'+kTxt[d.k]+'</td>').join('');
       const kEach=yms.map((y,i)=>{
         const x=v[y]||{sh:0,i:0,o:0,ms:0,st:0};
