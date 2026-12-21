@@ -13681,26 +13681,35 @@ function onPoLabelBlur(el){
   renderPO();
 }
 // ── 항공운송 ──────────────────────────────────────────────
-//   배가 아니라 비행기로 나간 차수에 O 를 찍는다. 한 차수는 통째로 같이 나가므로
-//   어느 줄에서 눌러도 그 차수의 줄에 모두 붙는다(저장도 차수 하나로 담는다).
-function poAirOn(cha){ return !!_poAir[String(cha||'')]; }
+//   배가 아니라 비행기로 나간 인보이스에 O 를 찍는다. 한 인보이스는 통째로 같이 나가므로
+//   표시도 인보이스 번호 하나로 담는다 — 그 번호가 적힌 줄이면 차수가 달라도 같이 O 가 붙는다.
+//   인보이스 칸처럼 한 장에 한 줄씩 찍는다(분할 선적이면 장마다 따로 고를 수 있다).
+function poAirKey(inv){ return String(inv||'').trim().toUpperCase(); }
+function poAirOn(inv){ const k=poAirKey(inv); return !!(k && _poAir[k]); }
 function poAirTd(r, tdS, ed){
-  const on=poAirOn(r.cha);
-  const S=tdS+';text-align:center;font-weight:700;color:#0ea5e9';
-  if(!ed) return '<td style="'+S+'">'+(on?'O':'')+'</td>';
-  const tip=(lang==='ru') ? 'Авиа — отметка ставится на всю партию'
-                          : '눌러서 항공운송 표시 — 같은 차수의 줄에 모두 붙습니다';
-  return '<td style="'+S+';cursor:pointer" onclick="event.stopPropagation();poAirToggle(this)"'
-    + ' data-pocha="'+escapeHtml(String(r.cha||''))+'" title="'+escapeHtml(tip)+'">'
-    + (on?'O':'<span style="color:var(--border);font-weight:400">·</span>')+'</td>';
+  const list=poInvEntries(r);
+  const S=tdS+';text-align:center;font-weight:700;color:#0ea5e9;line-height:1.35';
+  const dot='<span style="color:var(--border);font-weight:400">·</span>';
+  const tip=(lang==='ru') ? 'Авиа — отметка ставится на весь инвойс'
+                          : '눌러서 항공운송 표시 — 이 인보이스가 적힌 줄에 모두 붙습니다';
+  const body=list.map(x=>{
+    const k=poAirKey(x.i);
+    if(!k) return ed ? dot : '';                       // 번호 없이 선적일만 적어 둔 줄
+    const on=!!_poAir[k];
+    if(!ed) return on?'O':'';
+    return '<span onclick="event.stopPropagation();poAirToggle(this)" data-inv="'+escapeHtml(k)+'"'
+      + ' title="'+escapeHtml(k+' — '+tip)+'" style="cursor:pointer;display:inline-block;min-width:14px">'
+      + (on?'O':dot)+'</span>';
+  }).join('<br>');
+  return '<td style="'+S+'">'+body+'</td>';
 }
 function poAirToggle(el){
   if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))) return;
-  const cha=String(el.getAttribute('data-pocha')||''); if(!cha) return;
-  const on=poAirOn(cha);
-  if(on) delete _poAir[cha]; else _poAir[cha]=1;
+  const inv=poAirKey(el.getAttribute('data-inv')); if(!inv) return;
+  const on=!!_poAir[inv];
+  if(on) delete _poAir[inv]; else _poAir[inv]=1;
   savePoMan();
-  ktHistAdd('po.air', cha, (on?'O':''), (on?'':'O'));
+  ktHistAdd('po.air', inv, (on?'O':''), (on?'':'O'));
   renderPO();
 }
 // ── 인보이스마다 몇 개가 나갔나 ────────────────────────────
@@ -14000,7 +14009,7 @@ function poCellVal(key, r){
     case 'rest': return String((Number(r.qty)||0)-(Number(r.supplied)||0));
     case 'inv':  return poInvText(r);
     case 'sail': return poSailText(r);
-    case 'air':  return poAirOn(r.cha) ? 'O' : '';
+    case 'air':  return poInvEntries(r).some(x=>poAirOn(x.i)) ? 'O' : '';
   }
   return '';
 }
