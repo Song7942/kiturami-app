@@ -13538,7 +13538,9 @@ function poColDefsBase(){
   return [['cha',L('차수','Партия'),90],['mon',L('발주년월','Мес. заказа'),68],
           ['rep',L('대표코드','Осн. код'),104],['pn',L('발주코드','Код заказа'),104],
           ['final',L('최종품번','Акт. артикул'),104],
-          ['chg',L('변경코드(공급)','Код замены'),104],['dan',L('단종','Снято'),44]]
+          ['chg',L('변경코드(공급)','Код замены'),104],
+          ['label',L('라벨표시','Маркировка'),104],
+          ['dan',L('단종','Снято'),44]]
     .concat(canViewExportCtrl()?[['exp',L('수출제한','Эксп.контроль'),ru?86:58]]:[])
     .concat([['name',L('품명','Наименование'),170]])
     .concat(ru?[]:[['spec','규격',150]])
@@ -13638,6 +13640,37 @@ function poInvOfPrune(){
   });
 }
 function poSailText(r){ return poInvEntries(r).map(x=>x.d).filter(Boolean).join(', '); }
+// ── 라벨표시 ──────────────────────────────────────────────
+//   라벨에 찍어 내보낼 품번을 줄마다 적어 둔다(변경코드와 달리 수량은 없다).
+function poLabelOf(cha, pn){ return String(_poLabel[poManKey(cha, pn)]||''); }
+function poLabelTd(r, tdS, ed){
+  const v=poLabelOf(r.cha, r.pn);
+  const codeS="font-family:'Courier New',monospace;font-size:9.5px;white-space:nowrap";
+  if(!ed) return '<td style="'+tdS+'"><span style="'+codeS+'" title="'+escapeHtml(v?poName(v):'')+'">'
+    + escapeHtml(v?normBadgePN(v):'')+'</span></td>';
+  const tip=(lang==='ru') ? 'Артикул для маркировки' : '라벨에 찍을 품번을 적습니다';
+  return '<td style="'+tdS+'"><span contenteditable="true" class="pn-edit"'
+    + ' data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
+    + ' data-pnorig="'+escapeHtml(v)+'"'
+    + ' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
+    + ' onblur="onPoLabelBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+    + ' title="'+escapeHtml(tip+(v?('\n'+poName(v)):''))+'"'
+    + ' style="'+codeS+';display:inline-block;min-width:60px;outline:none;'
+    + 'border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">'+escapeHtml(v?normBadgePN(v):'')+'</span></td>';
+}
+function onPoLabelBlur(el){
+  const cha=String(el.getAttribute('data-pocha')||''), pn=String(el.getAttribute('data-popn')||'');
+  const before=String(el.getAttribute('data-pnorig')||'');
+  const txt=String(el.textContent||'').replace(/\s+/g,'').toUpperCase();
+  if(txt===before.toUpperCase()){ el.textContent=(before?normBadgePN(before):''); return; }
+  if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))){
+    el.textContent=(before?normBadgePN(before):''); return; }
+  const k=poManKey(cha, pn);
+  if(txt) _poLabel[k]=txt; else delete _poLabel[k];
+  savePoMan();
+  ktHistAdd('po.label', cha+'|'+pn, before, txt);
+  renderPO();
+}
 // ── 항공운송 ──────────────────────────────────────────────
 //   배가 아니라 비행기로 나간 차수에 O 를 찍는다. 한 차수는 통째로 같이 나가므로
 //   어느 줄에서 눌러도 그 차수의 줄에 모두 붙는다(저장도 차수 하나로 담는다).
@@ -13945,6 +13978,7 @@ function poCellVal(key, r){
     case 'dan':  return String((pnSpecOf(r.pn)||pnSpecOf(i.fin)||{}).dan||'');
     // 수출제한은 호환품번(= 발주코드) 기준이다. 같은 묶음이라도 품번마다 다르고,
     // 실제로 내보내는 것은 이 품번이라 최종품번 것을 가져오면 안 된다.
+    case 'label': return poLabelOf(r.cha, r.pn) ? normBadgePN(poLabelOf(r.cha, r.pn)) : '';
     case 'exp':  return isExportRestricted(r.pn || i.fin) ? 'O' : '';
     case 'name': return poName(r.pn)||'';
     case 'spec': return poSpec(r.pn)||'';
@@ -14181,6 +14215,7 @@ function renderPO(){
       //   비어 있으면 코드를 적는 칸 — 적으면 코드별 공급수량 창이 그 코드로 열린다(수량은 거기서).
       chg:'<td style="'+tdS+'">'+poSplitList(r.cha, r.pn, EDPO)
           + (EDPO ? poChgNewEdit(r.cha, r.pn, !!poSplitShown(r.cha,r.pn)) : '')+'</td>',
+      label:poLabelTd(r, tdS, EDPO),
       dan:'<td style="'+tdS+';text-align:center;color:var(--muted)">'+escapeHtml(String((pnSpecOf(r.pn)||pnSpecOf(i.fin)||{}).dan||''))+'</td>',
       exp:'<td style="'+tdS+';text-align:center;color:#ef4444;font-weight:700">'+(isExportRestricted(r.pn||i.fin)?'O':'')+'</td>',
       name:'<td style="'+tdS+';word-break:break-all;font-size:10.5px;line-height:1.25">'+escapeHtml(poName(r.pn))+'</td>',
@@ -14266,6 +14301,7 @@ let _poInvNone={};      // '차수|발주코드' -> 1  (인보이스 없음으�
 let _poInvOf={};        // '차수|발주코드' -> [{i:인보이스, d:선적일, q:수량}]  (공급수량이 어느 인보이스로 나갔는지)
 let _poInvDone={};      // 이미 반영한 상업송장 번호 -> {at,n,q}  (두 번 더해지는 것을 막는다)
 let _poAir={};          // 차수 -> 1  (항공으로 나간 차수 — 그 차수의 줄에 모두 O 가 붙는다)
+let _poLabel={};        // '차수|발주코드' -> 라벨에 적어 내보낼 품번(라벨표시)
 let _poDanSkip={};      // 공급코드 -> 1  (단종 풀기를 한 번 물어본 코드 — 다시 묻지 않는다)
 let _poSince='';        // 이 시각 뒤에 올린 인보이스만 공급수량에 센다(비면 전부)
 let _poFromYm='';       // 이 달부터 실제로 선적된 것만 공급수량에 센다(YYMM, 비면 전부)
@@ -14295,7 +14331,8 @@ async function loadPoMan(){
         _poInvDone=ktMap(c.invDone);
         _poInvOf=ktMap(c.invOf);
         _poInvNone=ktMap(c.invNone);
-        _poAir=ktMap(c.air); }
+        _poAir=ktMap(c.air);
+        _poLabel=ktMap(c.label); }
       else { _poMan=ktMap(c); _poSince=''; }        // 옛 모양(맵만 있던 것)도 읽는다
     }
   }catch(e){}
@@ -14315,7 +14352,8 @@ function savePoMan(){
             man:(_poMan=ktMap(_poMan)), manQ:(_poManQ=ktMap(_poManQ)), split:(_poSplit=ktMap(_poSplit)),
             pnSkip:(_poPnSkip=ktMap(_poPnSkip)), danSkip:(_poDanSkip=ktMap(_poDanSkip)),
             invDone:(_poInvDone=ktMap(_poInvDone)), invOf:(_poInvOf=ktMap(_poInvOf)),
-            invNone:(_poInvNone=ktMap(_poInvNone)), air:(_poAir=ktMap(_poAir)) },
+            invNone:(_poInvNone=ktMap(_poInvNone)), air:(_poAir=ktMap(_poAir)),
+            label:(_poLabel=ktMap(_poLabel)) },
       updated_at:new Date().toISOString() },{onConflict:'id'});
       if(error) console.error('발주현황 수기 표시 저장 실패', error);
     }catch(e){ console.error('발주현황 수기 표시 저장 실패', e); }
@@ -14641,7 +14679,7 @@ async function poSnapSave(){
     rows:mine.map(r=>({ c:r.cha, p:r.pn, m:r.mon, q:Math.round(Number(r.qty)||0), s:Math.round(Number(r.supplied)||0) })),
     // 담을 때 한 벌 떠 둔다 — 뒤에 손댄 것이 저장본까지 따라 바뀌지 않게
     man:JSON.parse(JSON.stringify({ man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip,
-      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, air:_poAir,
+      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, air:_poAir, label:_poLabel,
       since:_poSince, fromYm:_poFromYm })) };
   const { error }=await sb.from('kt_psi_cfg').upsert({ id:PO_SNAP_ID, cfg, updated_at:new Date().toISOString() },{onConflict:'id'});
   if(error){ alert((ru?'Ошибка':'저장 실패')+'\n['+(error.message||error.code)+']'); return; }
@@ -14698,6 +14736,7 @@ async function poSnapRestore(){
   if(m.invOf && typeof m.invOf==='object') _poInvOf=mix(_poInvOf, m.invOf);
   if(m.invDone && typeof m.invDone==='object') _poInvDone=m.invDone;
   if(m.air && typeof m.air==='object') _poAir=mix(_poAir, m.air);      // 열쇠가 차수 하나라도 지역은 같은 길로 가른다
+  if(m.label && typeof m.label==='object') _poLabel=mix(_poLabel, m.label);
   _poSince=String(m.since||''); _poFromYm=String(m.fromYm||'');
   _poLastEdit=now;
   await loadPO();
