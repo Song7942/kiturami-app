@@ -11315,7 +11315,7 @@ async function loadKtHist(){
   try{
     const { data, error }=await sb.from('kt_psi_cfg').select('cfg').eq('id',EDIT_LOG_ID).limit(1);
     const c=(!error && data && data[0])?data[0].cfg:null;
-    if(c && typeof c==='object' && c.log && typeof c.log==='object') ktHist=c.log;
+    if(c && typeof c==="object" && c.log) ktHist=ktMap(c.log);        // 목록([])으로 돌아와도 꾸러미로 쓴다
   }catch(e){}
 }
 function saveKtHist(){
@@ -11996,7 +11996,7 @@ async function loadShipMeta(){
   _shipMetaLoaded=true;
   try{
     const { data }=await sb.from('kt_psi_cfg').select('cfg').eq('id',SHIP_META_ID).maybeSingle();
-    if(data && data.cfg && typeof data.cfg==='object') _shipMeta=data.cfg;
+    if(data && data.cfg) _shipMeta=ktMap(data.cfg);
   }catch(e){ /* 표가 없으면 이 브라우저에서만 기억한다 */ }
 }
 let _shipMetaT=null;
@@ -14271,6 +14271,16 @@ let _poSince='';        // 이 시각 뒤에 올린 인보이스만 공급수량
 let _poFromYm='';       // 이 달부터 실제로 선적된 것만 공급수량에 센다(YYMM, 비면 전부)
 let _poManLoaded=false, _poManReady=false;
 function poManKey(cha,pn){ return String(cha||'')+'|'+normPN(pn); }
+// 담아 둔 값을 '열쇠-값 꾸러미'로 받는다.
+//   빈 꾸러미({})를 자체 서버(php)가 담았다 꺼내면 빈 목록([])으로 바뀌어 돌아온다.
+//   그대로 쓰면 뒤에 적어 넣은 것이 저장할 때 통째로 사라지므로(목록은 열쇠를 못 담는다)
+//   목록으로 온 것은 빈 꾸러미로 바꿔서 쓴다.
+function ktMap(v){
+  if(!v || typeof v!=='object') return {};
+  if(!Array.isArray(v)) return v;
+  const o={}; Object.keys(v).forEach(k=>{ if(!/^\d+$/.test(k)) o[k]=v[k]; });   // 목록에 붙어 있던 열쇠는 건져 낸다
+  return o;
+}
 async function loadPoMan(){
   if(_poManLoaded) return;
   _poManLoaded=true;
@@ -14278,15 +14288,15 @@ async function loadPoMan(){
     const { data }=await sb.from('kt_psi_cfg').select('cfg').eq('id',PO_MAN_ID).maybeSingle();
     const c=(data && data.cfg && typeof data.cfg==='object') ? data.cfg : null;
     if(c){
-      if(c.man && typeof c.man==='object'){ _poMan=c.man; _poSplit=(c.split && typeof c.split==="object")?c.split:{}; _poSince=String(c.since||''); _poFromYm=String(c.fromYm||'');
-        _poManQ=(c.manQ && typeof c.manQ==='object')?c.manQ:{};
-        _poPnSkip=(c.pnSkip && typeof c.pnSkip==='object')?c.pnSkip:{};
-        _poDanSkip=(c.danSkip && typeof c.danSkip==='object')?c.danSkip:{};
-        _poInvDone=(c.invDone && typeof c.invDone==='object')?c.invDone:{};
-        _poInvOf=(c.invOf && typeof c.invOf==='object')?c.invOf:{};
-        _poInvNone=(c.invNone && typeof c.invNone==='object')?c.invNone:{};
-        _poAir=(c.air && typeof c.air==='object')?c.air:{}; }
-      else { _poMan=c; _poSince=''; }        // 옛 모양(맵만 있던 것)도 읽는다
+      if(c.man!=null && typeof c.man==='object'){ _poMan=ktMap(c.man); _poSplit=ktMap(c.split); _poSince=String(c.since||''); _poFromYm=String(c.fromYm||'');
+        _poManQ=ktMap(c.manQ);
+        _poPnSkip=ktMap(c.pnSkip);
+        _poDanSkip=ktMap(c.danSkip);
+        _poInvDone=ktMap(c.invDone);
+        _poInvOf=ktMap(c.invOf);
+        _poInvNone=ktMap(c.invNone);
+        _poAir=ktMap(c.air); }
+      else { _poMan=ktMap(c); _poSince=''; }        // 옛 모양(맵만 있던 것)도 읽는다
     }
   }catch(e){}
   if(typeof poInvDateClear==='function') poInvDateClear();
@@ -14300,7 +14310,12 @@ function savePoMan(){
   clearTimeout(_poManT);
   _poManT=setTimeout(async function(){
     try{ const { error }=await sb.from('kt_psi_cfg').upsert({ id:PO_MAN_ID,
-      cfg:{ since:_poSince, fromYm:_poFromYm, man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip, danSkip:_poDanSkip, invDone:_poInvDone, invOf:_poInvOf, invNone:_poInvNone, air:_poAir },
+      // 담기 전에 모두 '꾸러미' 로 맞춘다 — 목록([])으로 돌아온 칸에 적어 넣은 것이 버려지지 않게
+      cfg:{ since:_poSince, fromYm:_poFromYm,
+            man:(_poMan=ktMap(_poMan)), manQ:(_poManQ=ktMap(_poManQ)), split:(_poSplit=ktMap(_poSplit)),
+            pnSkip:(_poPnSkip=ktMap(_poPnSkip)), danSkip:(_poDanSkip=ktMap(_poDanSkip)),
+            invDone:(_poInvDone=ktMap(_poInvDone)), invOf:(_poInvOf=ktMap(_poInvOf)),
+            invNone:(_poInvNone=ktMap(_poInvNone)), air:(_poAir=ktMap(_poAir)) },
       updated_at:new Date().toISOString() },{onConflict:'id'});
       if(error) console.error('발주현황 수기 표시 저장 실패', error);
     }catch(e){ console.error('발주현황 수기 표시 저장 실패', e); }
