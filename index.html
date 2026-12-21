@@ -872,7 +872,7 @@ td.price-man input{border-color:#f97316!important;color:#9a3412!important;font-w
       <div class="search-bar">
         <div class="search-wrap">
           <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
-          <input type="text" id="prodInput" placeholder="품번·품명·비고로 검색…" oninput="debouncedRenderProd()">
+          <input type="text" id="prodInput" placeholder="품번·품명·비고·적용부품(NCTR-60R 등)으로 검색…" oninput="debouncedRenderProd()">
         </div>
         <button class="dl-btn" id="prodViewBtn" onclick="openProdViewPanel()" title="표에 보일 열을 고릅니다">
           <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -2784,7 +2784,7 @@ function refreshPsiTexts(){
   set('i18n-prod-add','품목 추가','Добавить изделие');
   set('i18n-prod-up','엑셀 업로드','Загрузить Excel');
   set('i18n-prod-dl',DL[0],DL[1]);
-  ph('prodInput','품번·품명·비고로 검색…','Поиск: артикул, наименование, примечание…');
+  ph('prodInput','품번·품명·비고·적용부품(NCTR-60R 등)으로 검색…','Поиск: артикул, наименование, примечание, комплектующие…');
   if(document.getElementById('pane-prod') && ktPaneOn('pane-prod')) renderProd();
   set('i18n-po-all',ALL[0],ALL[1]);
   set('i18n-po-view','보기','Вид');
@@ -4774,6 +4774,7 @@ function ktAfterPnEdit(){
   if(typeof _pnChkMap!=='undefined') _pnChkMap=null;
   if(typeof pnSumClear==='function') pnSumClear();
   if(typeof prodNameClear==='function') prodNameClear();
+  if(typeof prodCodeInfoClear==='function') prodCodeInfoClear();   // 제품목록 검색이 쓰는 품명·규격
   if(typeof pnMdlCapClear==='function') pnMdlCapClear();
   if(typeof poSupplyClear==='function') poSupplyClear();
   if(typeof simPlanUpClear==='function') simPlanUpClear();
@@ -6129,6 +6130,7 @@ async function loadPNOverrides(){
     applyPNOverrideRow({ rep:row.rep, name_ko:row.name_ko, name_ru:row.name_ru, spec:row.spec, final:row.final, compats:compats||[], note:row.note, applied_models:row.applied_models, nw:row.nw, gw:row.gw, cbm:row.cbm, export_ctrl:row.export_ctrl, history:Array.isArray(history)?history:[] });
   });
   _pnLookupMap=null; _pnByRepMap=null; _nameRuByRep=null; _pnAliasMap=null;
+  if(typeof prodCodeInfoClear==='function') prodCodeInfoClear();
   if(typeof priceCalcSyncRep==='function') priceCalcSyncRep();
   // 부품조회의 대표품번을 지금 품번조회에 맞춘다(이름 바꾸기·합치기·지우기를 따라간다)
   if(typeof pnSyncPartsReps==='function'){ const n=pnSyncPartsReps();
@@ -6471,6 +6473,7 @@ async function loadItemInfo(force){
       }
     }catch(e){ console.error('품목정보 읽기 실패', e); }
     itemInfo=m; _itemInfoLoading=null;
+    if(typeof prodCodeInfoClear==='function') prodCodeInfoClear();   // 품목정보로 채워질 품명·규격
     return m;
   })();
   return _itemInfoLoading;
@@ -15098,6 +15101,38 @@ function prodCmpParse(s){
     .filter((x,i,a)=>a.indexOf(x)===i);
 }
 function prodCmpText(r){ return ((r&&r.cmp)||[]).join(', '); }
+// 실내온도조절기·콘트롤러·버너 칸에는 품번 밑에 품번조회의 품명·규격이 함께 찍힌다
+//   (S121110070 / 실내온도조절기 / NCTR-60R). 화면에 보이는 그 글자로도 찾게 모아 준다.
+//   품번조회를 뒤지는 일이라 품번마다 한 번만 찾고 담아 둔다(품번조회가 바뀌면 비운다).
+let _prodCodeInfo=new Map(), _prodPnInfoC=new Map();
+function prodCodeInfoClear(){ _prodCodeInfo=new Map(); _prodPnInfoC=new Map(); }
+// 품번 하나를 품번조회에서 찾는 일은 1,700줄을 훑는 일이라, 찾은 것을 담아 둔다.
+//   제품목록은 한 줄에 네 번(품번·온도조절기·콘트롤·버너)을 찾으므로 검색이 눈에 띄게 느렸다.
+function prodPnInfoCached(code){
+  const k=String(code||'').trim(); if(!k) return null;
+  if(_prodPnInfoC.has(k)) return _prodPnInfoC.get(k);
+  let o=null;
+  try{ o=(typeof prodPnInfo==='function')?prodPnInfo(k):null; }catch(e){}
+  _prodPnInfoC.set(k, o);
+  return o;
+}
+function prodCodeInfoOne(code){
+  const c=String(code||'').trim(); if(!c) return '';
+  if(_prodCodeInfo.has(c)) return _prodCodeInfo.get(c);
+  const o=prodPnInfoCached(c);
+  const t=o ? [o.name||'', o.spec||''].filter(Boolean).join(' ') : '';
+  _prodCodeInfo.set(c, t);
+  return t;
+}
+function prodCodeInfoText(r){
+  return ['thermo','ctrl','burner'].map(k=>prodCodeInfoOne(r&&r[k])).filter(Boolean).join(' ');
+}
+// 제품목록 검색 — 화면에 보이는 글자는 모두 걸리게 한다
+function prodSearchText(r){
+  return [r.pn, r.name, r.nameRu||'', r.memo||'', prodCmpText(r), r.fin||'', r.use||'',
+          r.thermo||'', r.ctrl||'', r.burner||'', prodErpName(r), prodErpSpec(r),
+          prodCodeInfoText(r), prodMdlText(r.pn)].join(' ').toLowerCase();
+}
 let _prodLoaded=false;
 async function loadProd(){
   try{
@@ -15344,10 +15379,7 @@ function renderProd(){
   const ru=(lang==='ru'), L=(ko,rr)=>(ru?rr:ko);
   const kw=(document.getElementById('prodInput')?document.getElementById('prodInput').value:'').trim().toLowerCase();
   let rows=prodData.slice();
-  if(kw) rows=rows.filter(r=>(r.pn+' '+r.name+' '+(r.nameRu||'')+' '+(r.memo||'')+' '+prodCmpText(r)+' '+(r.fin||'')
-                              +' '+(r.use||'')+' '+(r.thermo||'')+' '+(r.ctrl||'')+' '+(r.burner||'')
-                              +' '+prodErpName(r)+' '+prodErpSpec(r)
-                              +' '+prodMdlText(r.pn)).toLowerCase().includes(kw));
+  if(kw) rows=rows.filter(r=>prodSearchText(r).includes(kw));
   rows=prodApplySort(prodApplyFilters(rows));
   const ED=canEditProd();                      // 고치기·지우기 — MASTER 거나 권한을 받은 회원
   const m=prodColsMap();
@@ -15472,8 +15504,8 @@ function renderProd(){
   if(_ph && _pb) _ph.scrollLeft=_pb.scrollLeft;
 }
 // 품명(ERP)·규격(ERP) 은 품번조회가 먼저다 — 검색·엑셀도 같은 값을 쓴다
-function prodErpName(r){ const o=prodPnInfo(r.pn); return (o?o.name:'') || String(r.ername||''); }
-function prodErpSpec(r){ const o=prodPnInfo(r.pn); return (o?o.spec:'') || String(r.erspec||''); }
+function prodErpName(r){ const o=prodPnInfoCached(r.pn); return (o?o.name:'') || String(r.ername||''); }
+function prodErpSpec(r){ const o=prodPnInfoCached(r.pn); return (o?o.spec:'') || String(r.erspec||''); }
 // ── 보기 — 표에 보일 열 고르기 ──────────────────────────
 function closeProdViewPanel(){ const b=document.getElementById('prodViewPop'); if(b) b.remove(); }
 function openProdViewPanel(){
@@ -15905,7 +15937,7 @@ function prodPnInfo(code){
 function prodPnInfoLine(code){
   const ru=(lang==='ru'), c=String(code||'').trim();
   if(!c) return '';
-  const o=prodPnInfo(c);
+  const o=prodPnInfoCached(c);
   if(!o) return '<div style="font-size:10px;color:#f59e0b;margin-top:1px">'
     +escapeHtml(ru?'Нет в «Артикулы»':'품번조회에 없는 품번')+'</div>';
   return '<div style="font-size:10px;color:var(--muted);margin-top:1px;line-height:1.35;word-break:break-all">'
@@ -15983,9 +16015,7 @@ function downloadProd(){
   const ru=(lang==='ru');
   const kw=(document.getElementById('prodInput')?document.getElementById('prodInput').value:'').trim().toLowerCase();
   let rows=prodData.slice();
-  if(kw) rows=rows.filter(r=>(r.pn+' '+r.name+' '+(r.nameRu||'')+' '+(r.memo||'')+' '+prodCmpText(r)+' '+(r.fin||'')
-                              +' '+(r.use||'')+' '+(r.thermo||'')+' '+(r.ctrl||'')+' '+(r.burner||'')
-                              +' '+prodErpName(r)+' '+prodErpSpec(r)).toLowerCase().includes(kw));
+  if(kw) rows=rows.filter(r=>prodSearchText(r).includes(kw));
   rows=prodApplySort(prodApplyFilters(rows));
   const aoa=[[ru?'Артикул':'품번', ru?'Артикулы замены':'호환품번', ru?'Актуальный':'최종품번',
               ru?'Наименование (кор.)':'품명(표준화)', ru?'Наименование (рус.)':'품명(러시아어)',
