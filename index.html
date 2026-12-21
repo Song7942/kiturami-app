@@ -13964,11 +13964,20 @@ function poCellVal(key, r){
 let _poFilters={};                    // {열: [고른 값들]}
 let _poSort={key:null, dir:'asc'};    // 정렬
 let _poAllRows=[];                    // 거르개 창에 보일 값의 바탕(다른 조건까지 거른 뒤)
+// 거르개(머리글 ▾)에 쓰는 값. 보통은 칸에 적힌 그대로지만,
+//   인보이스 열은 '번호'만 본다 — 수량(× 10)은 빼고, 여러 장이면 한 장씩 따로 고를 수 있게 나눈다.
+function poFilterVals(key, r){
+  if(key==='inv'){
+    const a=[...new Set(poInvEntries(r).map(x=>String(x.i||'').trim()).filter(Boolean))];
+    return a.length ? a : [''];
+  }
+  return [poCellVal(key, r)];
+}
 function poApplyFilters(rows){
   const keys=Object.keys(_poFilters);
   if(!keys.length) return rows;
   const sets=keys.map(k=>({k, set:new Set((_poFilters[k]||[]).map(String))}));
-  return rows.filter(r=> sets.every(a=> a.set.has(poCellVal(a.k, r))));
+  return rows.filter(r=> sets.every(a=> poFilterVals(a.k, r).some(v=>a.set.has(v))));
 }
 function poApplySort(rows){
   const K=_poSort.key; if(!K) return rows;
@@ -13993,7 +14002,7 @@ function poFilterIcon(key){
 }
 function poDistinctValues(key){
   const set=new Set();
-  (_poAllRows||[]).forEach(r=>set.add(poCellVal(key, r)));
+  (_poAllRows||[]).forEach(r=>poFilterVals(key, r).forEach(v=>set.add(v)));
   const a=[...set];
   if(poIsNumCol(key)) return a.sort((x,y)=>{ if(x==='') return 1; if(y==='') return -1; return parseFloat(x)-parseFloat(y); });
   return a.sort((x,y)=>x.localeCompare(y,'ko'));
