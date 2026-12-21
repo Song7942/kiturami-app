@@ -13550,7 +13550,8 @@ function poColDefsBase(){
     .concat(poCanSeeSupply()?[['sup_ok',L('공급가<br>여부','Цена<br>есть'),58]]:[])
     .concat([['qty',L('수주수량','Заказано'),70],['sup',L('공급수량','Поставлено'),70],
              ['rest',L('미공급수량','Недопоставка'),78],
-             ['inv',L('인보이스','Инвойс'),120],['sail',L('선적일','Дата отгрузки'),84]]);
+             ['inv',L('인보이스','Инвойс'),120],['sail',L('선적일','Дата отгрузки'),84],
+             ['air',L('항공운송','Авиа'),64]]);
 }
 function poColLabel(key){ const d=poColDefs().find(x=>x[0]===key); return d?String(d[1]).replace(/<br>/g,' '):key; }
 // 공급가 여부 칸 — 대체품목이 있으면 그 줄에 맞춰 품목마다 한 줄씩 쌓는다.
@@ -13637,6 +13638,29 @@ function poInvOfPrune(){
   });
 }
 function poSailText(r){ return poInvEntries(r).map(x=>x.d).filter(Boolean).join(', '); }
+// ── 항공운송 ──────────────────────────────────────────────
+//   배가 아니라 비행기로 나간 차수에 O 를 찍는다. 한 차수는 통째로 같이 나가므로
+//   어느 줄에서 눌러도 그 차수의 줄에 모두 붙는다(저장도 차수 하나로 담는다).
+function poAirOn(cha){ return !!_poAir[String(cha||'')]; }
+function poAirTd(r, tdS, ed){
+  const on=poAirOn(r.cha);
+  const S=tdS+';text-align:center;font-weight:700;color:#0ea5e9';
+  if(!ed) return '<td style="'+S+'">'+(on?'O':'')+'</td>';
+  const tip=(lang==='ru') ? 'Авиа — отметка ставится на всю партию'
+                          : '눌러서 항공운송 표시 — 같은 차수의 줄에 모두 붙습니다';
+  return '<td style="'+S+';cursor:pointer" onclick="event.stopPropagation();poAirToggle(this)"'
+    + ' data-pocha="'+escapeHtml(String(r.cha||''))+'" title="'+escapeHtml(tip)+'">'
+    + (on?'O':'<span style="color:var(--border);font-weight:400">·</span>')+'</td>';
+}
+function poAirToggle(el){
+  if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))) return;
+  const cha=String(el.getAttribute('data-pocha')||''); if(!cha) return;
+  const on=poAirOn(cha);
+  if(on) delete _poAir[cha]; else _poAir[cha]=1;
+  savePoMan();
+  ktHistAdd('po.air', cha, (on?'O':''), (on?'':'O'));
+  renderPO();
+}
 // ── 인보이스마다 몇 개가 나갔나 ────────────────────────────
 //   분할해 나가면 인보이스마다 수량을 적는다. 안 적은 줄은 공급수량에서 가져온다 —
 //   적어 둔 몫을 뺀 나머지다(한 장으로 다 나갔으면 그대로 공급수량).
@@ -13933,6 +13957,7 @@ function poCellVal(key, r){
     case 'rest': return String((Number(r.qty)||0)-(Number(r.supplied)||0));
     case 'inv':  return poInvText(r);
     case 'sail': return poSailText(r);
+    case 'air':  return poAirOn(r.cha) ? 'O' : '';
   }
   return '';
 }
@@ -14166,7 +14191,8 @@ function renderPO(){
           +' title="'+L('코드별 공급수량 나눠 적기','Поставка по кодам')+'"'
           +' style="cursor:pointer;color:var(--accent2);font-size:10px;margin-left:3px">⇄</span>'):'')+'</td>',
       rest:'<td style="'+numS+';font-weight:600'+(rest>0?';color:#b91c1c':'')+'">'+(rest?rest.toLocaleString():'0')+'</td>',
-      inv:poInvTd(r, tdS, 'inv', EDPO), sail:poInvTd(r, tdS, 'sail', EDPO)
+      inv:poInvTd(r, tdS, 'inv', EDPO), sail:poInvTd(r, tdS, 'sail', EDPO),
+      air:poAirTd(r, tdS, EDPO)
     };
     const del=EDPO ? ('<td style="'+tdS+';text-align:center;width:44px;white-space:nowrap">'
       + '<span onclick="event.stopPropagation();poAddRowOpen(this)"'
@@ -14230,6 +14256,7 @@ let _poPnSkip={};       // '차수|발주코드' -> 1  ('발주현황에만' 을
 let _poInvNone={};      // '차수|발주코드' -> 1  (인보이스 없음으로 손수 비운 줄 — 짐작해서 보여 주지 않는다)
 let _poInvOf={};        // '차수|발주코드' -> [{i:인보이스, d:선적일, q:수량}]  (공급수량이 어느 인보이스로 나갔는지)
 let _poInvDone={};      // 이미 반영한 상업송장 번호 -> {at,n,q}  (두 번 더해지는 것을 막는다)
+let _poAir={};          // 차수 -> 1  (항공으로 나간 차수 — 그 차수의 줄에 모두 O 가 붙는다)
 let _poDanSkip={};      // 공급코드 -> 1  (단종 풀기를 한 번 물어본 코드 — 다시 묻지 않는다)
 let _poSince='';        // 이 시각 뒤에 올린 인보이스만 공급수량에 센다(비면 전부)
 let _poFromYm='';       // 이 달부터 실제로 선적된 것만 공급수량에 센다(YYMM, 비면 전부)
@@ -14248,7 +14275,8 @@ async function loadPoMan(){
         _poDanSkip=(c.danSkip && typeof c.danSkip==='object')?c.danSkip:{};
         _poInvDone=(c.invDone && typeof c.invDone==='object')?c.invDone:{};
         _poInvOf=(c.invOf && typeof c.invOf==='object')?c.invOf:{};
-        _poInvNone=(c.invNone && typeof c.invNone==='object')?c.invNone:{}; }
+        _poInvNone=(c.invNone && typeof c.invNone==='object')?c.invNone:{};
+        _poAir=(c.air && typeof c.air==='object')?c.air:{}; }
       else { _poMan=c; _poSince=''; }        // 옛 모양(맵만 있던 것)도 읽는다
     }
   }catch(e){}
@@ -14263,7 +14291,7 @@ function savePoMan(){
   clearTimeout(_poManT);
   _poManT=setTimeout(async function(){
     try{ const { error }=await sb.from('kt_psi_cfg').upsert({ id:PO_MAN_ID,
-      cfg:{ since:_poSince, fromYm:_poFromYm, man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip, danSkip:_poDanSkip, invDone:_poInvDone, invOf:_poInvOf, invNone:_poInvNone },
+      cfg:{ since:_poSince, fromYm:_poFromYm, man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip, danSkip:_poDanSkip, invDone:_poInvDone, invOf:_poInvOf, invNone:_poInvNone, air:_poAir },
       updated_at:new Date().toISOString() },{onConflict:'id'});
       if(error) console.error('발주현황 수기 표시 저장 실패', error);
     }catch(e){ console.error('발주현황 수기 표시 저장 실패', e); }
@@ -14589,7 +14617,8 @@ async function poSnapSave(){
     rows:mine.map(r=>({ c:r.cha, p:r.pn, m:r.mon, q:Math.round(Number(r.qty)||0), s:Math.round(Number(r.supplied)||0) })),
     // 담을 때 한 벌 떠 둔다 — 뒤에 손댄 것이 저장본까지 따라 바뀌지 않게
     man:JSON.parse(JSON.stringify({ man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip,
-      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, since:_poSince, fromYm:_poFromYm })) };
+      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, air:_poAir,
+      since:_poSince, fromYm:_poFromYm })) };
   const { error }=await sb.from('kt_psi_cfg').upsert({ id:PO_SNAP_ID, cfg, updated_at:new Date().toISOString() },{onConflict:'id'});
   if(error){ alert((ru?'Ошибка':'저장 실패')+'\n['+(error.message||error.code)+']'); return; }
   _poSnap=cfg; _poSnapLoaded=true;
@@ -14644,6 +14673,7 @@ async function poSnapRestore(){
   if(m.danSkip && typeof m.danSkip==='object') _poDanSkip=m.danSkip;
   if(m.invOf && typeof m.invOf==='object') _poInvOf=mix(_poInvOf, m.invOf);
   if(m.invDone && typeof m.invDone==='object') _poInvDone=m.invDone;
+  if(m.air && typeof m.air==='object') _poAir=mix(_poAir, m.air);      // 열쇠가 차수 하나라도 지역은 같은 길로 가른다
   _poSince=String(m.since||''); _poFromYm=String(m.fromYm||'');
   _poLastEdit=now;
   await loadPO();
