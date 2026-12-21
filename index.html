@@ -13529,7 +13529,16 @@ function poSupplyMarks(r){
   return [ poHasSupplyFor(r.pn, i.fin, i.rep)?'O':'' ];
 }
 function poSupplyMark(r){ return poSupplyMarks(r).join(', '); }
-function poColDefs(){ return colOrdApply('po', poColDefsBase()); }
+// 열 켜고 끄기 — 보기 창에서 고른 것을 아이디마다 psiCols.__po 에 담는다(적힌 적 없으면 켜 둔 것).
+function poColsMap(){
+  const m=(psiCols && typeof psiCols==='object' && psiCols.__po && typeof psiCols.__po==='object') ? psiCols.__po : {};
+  return m;
+}
+function poColOn(key){ return poColsMap()[key]!==false; }
+// 보기 창에 보일 '모든 열'(끈 것까지) — 차례만 맞춘 목록
+function poColDefsAll(){ return colOrdApply('po', poColDefsBase()); }
+// 화면·엑셀에 쓰는 열 — 끈 열은 뺀다
+function poColDefs(){ return poColDefsAll().filter(h=>poColOn(h[0])); }
 function poColDefsBase(){
   const ru=(lang==='ru'), L=(ko,rr)=>(ru?rr:ko);
   // 단종·수출제한은 호환품번(= 발주코드) 기준이다 — 품번조회와 같은 규칙.
@@ -13555,7 +13564,7 @@ function poColDefsBase(){
              ['inv',L('인보이스','Инвойс'),120],['sail',L('선적일','Дата отгрузки'),84],
              ['air',L('항공운송','Авиа'),64]]);
 }
-function poColLabel(key){ const d=poColDefs().find(x=>x[0]===key); return d?String(d[1]).replace(/<br>/g,' '):key; }
+function poColLabel(key){ const d=poColDefsAll().find(x=>x[0]===key); return d?String(d[1]).replace(/<br>/g,' '):key; }
 // 공급가 여부 칸 — 대체품목이 있으면 그 줄에 맞춰 품목마다 한 줄씩 쌓는다.
 function poSupTd(r, tdS){
   const marks=poSupplyMarks(r);
@@ -15100,12 +15109,15 @@ function openPoViewPanel(){
         :'같은 대표코드끼리 모으고, 그 위에 수주·공급·미공급 수량을 합한 줄을 얹습니다.')
     +'</div>'
     +'<div style="border-top:1px solid var(--border);margin:12px 0 8px"></div>'
-    +'<div style="font-size:12px;font-weight:700;margin-bottom:4px">'+(ru?'Порядок столбцов':'열 차례')+'</div>'
+    +'<div style="font-size:12px;font-weight:700;margin-bottom:4px">'+(ru?'Столбцы':'열 — 보기·차례')+'</div>'
     +colOrdHint(ru)
     +'<div id="poColList" style="max-height:34vh;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:4px 6px">'
-    +poColDefs().map(h=>colOrdRow(h[0], h[1], null, ru)).join('')
+    +poColDefsAll().map(h=>colOrdRow(h[0], h[1], poColOn(h[0]), ru, 'poChk')).join('')
     +'</div>'
-    +'<button id="povOrd" style="margin-top:7px;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);cursor:pointer;font-size:11px">'+(ru?'Порядок по умолчанию':'차례 되돌리기')+'</button>'
+    +'<div style="display:flex;gap:6px;margin-top:7px">'
+    +'<button id="povAllCol" style="flex:none;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);cursor:pointer;font-size:11px">'+(ru?'Все':'전체 선택')+'</button>'
+    +'<button id="povOrd" style="flex:none;padding:6px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);cursor:pointer;font-size:11px">'+(ru?'Порядок по умолчанию':'차례 되돌리기')+'</button>'
+    +'</div>'
     +'<div style="border-top:1px solid var(--border);margin:12px 0 8px"></div>'
     +'<div style="font-size:12px;font-weight:700;margin-bottom:4px">'+(ru?'Что считать в «Поставлено»':'공급수량에 셀 인보이스')+'</div>'
     +'<div style="font-size:11px;color:var(--muted);line-height:1.5">'+escapeHtml(poSinceLabel())+'</div>'
@@ -15129,9 +15141,13 @@ function openPoViewPanel(){
   colOrdWire(box.querySelector('#poColList'));
   const done=async()=>{ const on=box.querySelector('#povGroup').checked;
     const ord=colOrdRead(box.querySelector('#poColList'));
+    const v={}; box.querySelectorAll('.poChk').forEach(c=>{ v[c.getAttribute('data-k')]=c.checked; });
     box.remove(); try{ localStorage.setItem('kt_po_group', on?'1':'0'); }catch(e){}
+    if(!psiCols || typeof psiCols!=='object') psiCols={};
+    psiCols.__po=v;
     colOrdSet('po', ord); renderPO();
     try{ await savePsiCols(); }catch(e){} };
+  box.querySelector('#povAllCol').onclick=()=>box.querySelectorAll('.poChk').forEach(c=>{ c.checked=true; });
   box.querySelector('#povOrd').onclick=async()=>{ colOrdClear('po'); box.remove(); renderPO(); try{ await savePsiCols(); }catch(e){} };
   box.querySelector('#povClose').onclick=done;
   const setSince=async(v)=>{
