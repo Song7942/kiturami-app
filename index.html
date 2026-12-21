@@ -13767,17 +13767,19 @@ function poInvQty(r, list){
 }
 // 인보이스·선적일 칸. 여러 장이면 한 장씩 줄을 나눠 적는다.
 function poInvTd(r, tdS, field, ed){
+  const ru=(lang==='ru'), L=(ko,rr)=>(ru?rr:ko);
   const list=poInvEntries(r);
   const dim=(list.length && !list[0].exact);
   const eff=poInvQty(r, list);
   const tip=list.length
-    ? (list.map((x,i)=>[x.i, x.d, (eff[i].q?(eff[i].q.toLocaleString()+'개'+(eff[i].imp?'(공급수량에서)':'')):'')].filter(Boolean).join(' · ')).join('\n')
-       + (dim ? '\n(상업송장을 올려 넣은 줄이 아니라, 그 품번이 실린 인보이스입니다)' : ''))
+    ? (list.map((x,i)=>[x.i, x.d, (eff[i].q?(eff[i].q.toLocaleString()+L('개',' шт.')+(eff[i].imp?L('(공급수량에서)','(из «Поставлено»)'):'')):'')].filter(Boolean).join(' · ')).join('\n')
+       + (dim ? L('\n(상업송장을 올려 넣은 줄이 아니라, 그 품번이 실린 인보이스입니다)',
+                  '\n(Это не строка из загруженного инвойса, а инвойсы, в которых есть этот артикул)') : ''))
     : '';
   // 인보이스 칸에는 그 줄이 그 인보이스로 받은 수량까지 함께 적는다.
   //   한 품번이 여러 차수에 걸쳐 있으면 차수마다 받은 몫이 다르므로(5개·10개 …) 수량이 있어야 뜻이 통한다.
   // 선적일·수량이 비어 있는 줄은 '날짜'·'수량' 이라고 흐리게 보여 준다 — 적을 자리가 있다는 뜻
-  const PH={ d:'날짜', q:'수량' };
+  const PH={ d:L('날짜','Дата'), q:L('수량','Кол-во') };
   const cell=(i,f,v,sty,tp)=> ed
     ? ('<span contenteditable="true" class="po-sp-ed'+((PH[f]&&!v)?' po-sp-add':'')+'"'
        +((PH[f]&&!v)?(' data-ph="'+escapeHtml(PH[f])+'"'):'')
@@ -13793,9 +13795,12 @@ function poInvTd(r, tdS, field, ed){
     if(!ed) return e.q?('<span style="color:var(--muted)"> × '+e.q.toLocaleString()+'</span>'):'';
     return '<span style="color:var(--muted)"> × </span>'
       + cell(i,'q',v,'color:var(--muted)'+(e.imp?';font-style:italic;opacity:.7':''),
-             e.imp ? '공급수량에서 가져온 수량입니다.\n분할해 나갔으면 인보이스마다 수량을 적어 주세요.'
-                   : '적어 둔 수량입니다. 비우면 공급수량에서 가져옵니다.\n'
-                     +'인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.'); };
+             e.imp ? L('공급수량에서 가져온 수량입니다.\n분할해 나갔으면 인보이스마다 수량을 적어 주세요.',
+                       'Кол-во взято из «Поставлено».\nЕсли отгружали частями, укажите кол-во для каждого инвойса.')
+                   : L('적어 둔 수량입니다. 비우면 공급수량에서 가져옵니다.\n'
+                       +'인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.',
+                       'Указанное кол-во. Если очистить, возьмётся из «Поставлено».\n'
+                       +'Если указать кол-во для каждого инвойса, «Поставлено» станет их суммой.')); };
   // 인보이스 번호는 길어도 칸 안에서 접는다(RUMOSKRUS261105,1105A 처럼 두 장을 묶어 적기도 한다)
   const iS='max-width:100%;white-space:normal;word-break:break-all';
   const body=list.map((x,i)=>(field==='sail')
@@ -13806,8 +13811,9 @@ function poInvTd(r, tdS, field, ed){
   //   적은 날짜로 인보이스가 딱 하나 잡히면 번호까지 같이 채운다(onPoSailNewBlur).
   const addSail=(ed && field==='sail' && !list.length)
     ? ('<span contenteditable="true" class="po-sp-ed po-sp-add" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
-       +' data-ph="'+escapeHtml('＋ 선적일')+'"'
-       +' title="'+escapeHtml('선적일을 적습니다 — 예: 2026-10-25 · 261025\n전에 적어 둔 선적일이면 인보이스 번호가 저절로 따라옵니다.')+'"'
+       +' data-ph="'+escapeHtml(L('＋ 선적일','＋ Дата отгрузки'))+'"'
+       +' title="'+escapeHtml(L('선적일을 적습니다 — 예: 2026-10-25 · 261025\n전에 적어 둔 선적일이면 인보이스 번호가 저절로 따라옵니다.',
+                                'Укажите дату отгрузки — например: 2026-10-25 · 261025\nЕсли такая дата уже записана, номер инвойса подставится сам.'))+'"'
        +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
        +' onblur="onPoSailNewBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
        +' style="display:inline-block;min-width:54px;min-height:13px"></span>')
@@ -13816,8 +13822,9 @@ function poInvTd(r, tdS, field, ed){
   const add=addSail || ((ed && field==='inv')
     ? ((list.length?'<br>':'')
        +'<span contenteditable="true" class="po-sp-ed po-sp-add" data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
-       +' data-ph="'+escapeHtml(list.length?'＋ 인보이스 추가':'＋ 인보이스')+'"'
-       +' title="'+escapeHtml('인보이스 번호를 적습니다. 수량·선적일도 같이 적어도 됩니다 —\n예: RUMOSKRUS261004 10 2026-10-25\n전에 적어 둔 번호면 선적일이 저절로 따라옵니다.\n인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.')+'"'
+       +' data-ph="'+escapeHtml(list.length?L('＋ 인보이스 추가','＋ Добавить инвойс'):L('＋ 인보이스','＋ Инвойс'))+'"'
+       +' title="'+escapeHtml(L('인보이스 번호를 적습니다. 수량·선적일도 같이 적어도 됩니다 —\n예: RUMOSKRUS261004 10 2026-10-25\n전에 적어 둔 번호면 선적일이 저절로 따라옵니다.\n인보이스마다 수량을 다 적으면 공급수량이 그 합으로 맞춰집니다.',
+                                'Укажите номер инвойса. Можно сразу кол-во и дату отгрузки —\nнапример: RUMOSKRUS261004 10 2026-10-25\nЕсли такой номер уже записан, дата отгрузки подставится сама.\nЕсли указать кол-во для каждого инвойса, «Поставлено» станет их суммой.'))+'"'
        +' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
        +' onblur="onPoInvNewBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
        +' style="display:inline-block;min-width:60px;min-height:13px"></span>')
