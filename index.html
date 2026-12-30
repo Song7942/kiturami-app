@@ -13597,6 +13597,7 @@ function poColDefsBase(){
     .concat(poCanSeeSupply()?[['sup_ok',L('공급가<br>여부','Цена<br>есть'),58]]:[])
     .concat([['qty',L('수주수량','Заказано'),70],['sup',L('공급수량','Поставлено'),70],
              ['rest',L('미공급수량','Недопоставка'),78],
+             ['pack',L('포장완료','Упаковано'),74],
              ['inv',L('인보이스','Инвойс'),120],['sail',L('선적일','Дата отгрузки'),84],
              ['air',L('항공운송','Авиа'),64]]);
 }
@@ -13628,7 +13629,7 @@ function poAltTd(rep, key, tdS, padIn){
   }).join('');
   return '<td style="'+pad+'">'+out+'</td>';
 }
-function poIsNumCol(key){ return key==='qty'||key==='sup'||key==='rest'; }
+function poIsNumCol(key){ return key==='qty'||key==='sup'||key==='rest'||key==='pack'; }
 // ── 공급수량이 어느 인보이스로 나갔는지 ─────────────────────
 //   ① 상업송장(CI)을 올려 넣은 줄은 그때 적어 둔 것을 그대로 쓴다(정확하다)
 //   ② 적어 둔 것이 없으면, 선적 자료(kt_ship)에서 그 품번이 실린 인보이스를 찾아 보여 준다
@@ -13714,6 +13715,44 @@ function onPoLabelBlur(el){
   if(txt) _poLabel[k]=txt; else delete _poLabel[k];
   savePoMan();
   ktHistAdd('po.label', cha+'|'+pn, before, txt);
+  renderPO();
+}
+// ── 포장완료 ──────────────────────────────────────────────
+//   포장이 끝난 수량을 줄마다(차수+발주코드) 적어 둔다. 수주수량과 견줘 볼 수 있게
+//   다 찼으면 초록, 아직 모자라면 글자를 또렷하게 둔다.
+function poPackOf(cha, pn){ const n=Number(_poPack[poManKey(cha, pn)]); return (isFinite(n)&&n>0)?Math.round(n):0; }
+function poPackTd(r, numS, ed){
+  const v=poPackOf(r.cha, r.pn);
+  const want=Math.round(Number(r.qty)||0);
+  const full=(v>0 && want>0 && v>=want);
+  const S=numS+(full?';color:#16a34a;font-weight:700':(v>0?';font-weight:600':''));
+  const txt=v?v.toLocaleString():'';
+  if(!ed) return '<td style="'+S+'">'+escapeHtml(txt)+'</td>';
+  const tip=(lang==='ru') ? 'Сколько уже упаковано' : '포장이 끝난 수량을 적습니다';
+  return '<td style="'+S+'"><span contenteditable="true" class="pn-edit"'
+    + ' data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
+    + ' data-pnorig="'+escapeHtml(txt)+'"'
+    + ktHistAttr('po.pack', String(r.cha||'')+'|'+String(r.pn||''))
+    + ' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
+    + ' onblur="onPoPackBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+    + ' title="'+escapeHtml(tip)+'"'
+    + ' style="display:inline-block;min-width:28px;outline:none;'
+    + 'border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">'+escapeHtml(txt)+'</span></td>';
+}
+function onPoPackBlur(el){
+  const cha=String(el.getAttribute('data-pocha')||''), pn=String(el.getAttribute('data-popn')||'');
+  const before=String(el.getAttribute('data-pnorig')||'');
+  const txt=String(el.textContent||'').replace(/[,\s]/g,'').trim();
+  const back=()=>{ el.textContent=before; };
+  if(txt===before.replace(/[,\s]/g,'')){ back(); return; }
+  if(!(((typeof pnEditable==='function') && pnEditable()) || canEditPo(poRegion()))){ back(); return; }
+  // 숫자가 아니면 손대지 않는다(빈 칸은 '지우기')
+  let n=0;
+  if(txt!==''){ n=Number(txt); if(!isFinite(n) || n<0){ back(); return; } n=Math.round(n); }
+  const k=poManKey(cha, pn);
+  if(n>0) _poPack[k]=n; else delete _poPack[k];
+  savePoMan();
+  ktHistAdd('po.pack', cha+'|'+pn, before, (n>0?n.toLocaleString():''));
   renderPO();
 }
 // ── 항공운송 ──────────────────────────────────────────────
@@ -14050,6 +14089,7 @@ function poCellVal(key, r){
     case 'qty':  return String(Number(r.qty)||0);
     case 'sup':  return String(Number(r.supplied)||0);
     case 'rest': return String((Number(r.qty)||0)-(Number(r.supplied)||0));
+    case 'pack': { const n=poPackOf(r.cha, r.pn); return n?String(n):''; }
     case 'inv':  return poInvText(r);
     case 'sail': return poSailText(r);
     case 'air':  return poInvEntries(r).some(x=>poAirOn(x.i)) ? 'O' : '';
@@ -14261,12 +14301,12 @@ function renderPO(){
   const tbody=document.getElementById('poTbody');
   const empty=document.getElementById('poEmpty');
 
-  let tq=0, ts=0, ti=0;       // 수주 · 공급 · 인보이스로 확인된 수량
+  let tq=0, ts=0, ti=0, tp=0;       // 수주 · 공급 · 인보이스로 확인된 수량
   const body=rows.map(r=>{
     const i=poLookup(r.pn);
     const chg=(i.fin && i.fin!==normPN(r.pn)) ? i.fin : '';
     const rest=r.qty-r.supplied;
-    tq+=r.qty; ts+=r.supplied;
+    tq+=r.qty; ts+=r.supplied; tp+=poPackOf(r.cha, r.pn);
     // 인보이스 합계 — 공급수량 가운데 인보이스로 뒷받침되는 몫.
     //   인보이스마다 적어 둔 수량을 세고, 안 적은 줄은 공급수량에서 가져온 나머지를 센다.
     poInvQty(r).forEach(x=>{ ti+=x.q; });
@@ -14306,6 +14346,7 @@ function renderPO(){
           +' title="'+L('코드별 공급수량 나눠 적기','Поставка по кодам')+'"'
           +' style="cursor:pointer;color:var(--accent2);font-size:10px;margin-left:3px">⇄</span>'):'')+'</td>',
       rest:'<td style="'+numS+';font-weight:600'+(rest>0?';color:#b91c1c':'')+'">'+(rest?rest.toLocaleString():'0')+'</td>',
+      pack:poPackTd(r, numS, EDPO),
       inv:poInvTd(r, tdS, 'inv', EDPO), sail:poInvTd(r, tdS, 'sail', EDPO),
       air:poAirTd(r, tdS, EDPO)
     };
@@ -14323,7 +14364,7 @@ function renderPO(){
   // 합계 줄: 수량 세 열이 어디로 가든 그 자리에 숫자를 놓는다(열 차례를 바꿀 수 있다).
   const poSumS=thS+';font-weight:700;background:var(--surface);top:27px;text-align:right';
   const poTot={ qty:tq.toLocaleString(), sup:ts.toLocaleString(), rest:(tq-ts).toLocaleString(),
-                inv:(ti?ti.toLocaleString():'') };
+                pack:(tp?tp.toLocaleString():''), inv:(ti?ti.toLocaleString():'') };
   const poLead=Math.max(0, heads.findIndex(h=>poTot[h[0]]!=null));
   const poSumLab=escapeHtml(L('합계 '+rows.length+'건 · '+R.label,'Итого '+rows.length+' · '+R.label));
   const poTailArr=heads.slice(poLead).map(h=>poTot[h[0]]||'');
@@ -14373,6 +14414,7 @@ let _poInvOf={};        // '차수|발주코드' -> [{i:인보이스, d:선적�
 let _poInvDone={};      // 이미 반영한 상업송장 번호 -> {at,n,q}  (두 번 더해지는 것을 막는다)
 let _poAir={};          // 차수 -> 1  (항공으로 나간 차수 — 그 차수의 줄에 모두 O 가 붙는다)
 let _poLabel={};        // '차수|발주코드' -> 라벨에 적어 내보낼 품번(라벨표시)
+let _poPack={};         // '차수|발주코드' -> 포장이 끝난 수량(포장완료)
 let _poDanSkip={};      // 공급코드 -> 1  (단종 풀기를 한 번 물어본 코드 — 다시 묻지 않는다)
 let _poSince='';        // 이 시각 뒤에 올린 인보이스만 공급수량에 센다(비면 전부)
 let _poFromYm='';       // 이 달부터 실제로 선적된 것만 공급수량에 센다(YYMM, 비면 전부)
@@ -14403,7 +14445,8 @@ async function loadPoMan(){
         _poInvOf=ktMap(c.invOf);
         _poInvNone=ktMap(c.invNone);
         _poAir=ktMap(c.air);
-        _poLabel=ktMap(c.label); }
+        _poLabel=ktMap(c.label);
+        _poPack=ktMap(c.pack); }
       else { _poMan=ktMap(c); _poSince=''; }        // 옛 모양(맵만 있던 것)도 읽는다
     }
   }catch(e){}
@@ -14424,7 +14467,7 @@ function savePoMan(){
             pnSkip:(_poPnSkip=ktMap(_poPnSkip)), danSkip:(_poDanSkip=ktMap(_poDanSkip)),
             invDone:(_poInvDone=ktMap(_poInvDone)), invOf:(_poInvOf=ktMap(_poInvOf)),
             invNone:(_poInvNone=ktMap(_poInvNone)), air:(_poAir=ktMap(_poAir)),
-            label:(_poLabel=ktMap(_poLabel)) },
+            label:(_poLabel=ktMap(_poLabel)), pack:(_poPack=ktMap(_poPack)) },
       updated_at:new Date().toISOString() },{onConflict:'id'});
       if(error) console.error('발주현황 수기 표시 저장 실패', error);
     }catch(e){ console.error('발주현황 수기 표시 저장 실패', e); }
@@ -14750,7 +14793,7 @@ async function poSnapSave(){
     rows:mine.map(r=>({ c:r.cha, p:r.pn, m:r.mon, q:Math.round(Number(r.qty)||0), s:Math.round(Number(r.supplied)||0) })),
     // 담을 때 한 벌 떠 둔다 — 뒤에 손댄 것이 저장본까지 따라 바뀌지 않게
     man:JSON.parse(JSON.stringify({ man:_poMan, manQ:_poManQ, split:_poSplit, pnSkip:_poPnSkip,
-      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, air:_poAir, label:_poLabel,
+      danSkip:_poDanSkip, invOf:_poInvOf, invNone:_poInvNone, invDone:_poInvDone, air:_poAir, label:_poLabel, pack:_poPack,
       since:_poSince, fromYm:_poFromYm })) };
   const { error }=await sb.from('kt_psi_cfg').upsert({ id:PO_SNAP_ID, cfg, updated_at:new Date().toISOString() },{onConflict:'id'});
   if(error){ alert((ru?'Ошибка':'저장 실패')+'\n['+(error.message||error.code)+']'); return; }
@@ -14808,6 +14851,7 @@ async function poSnapRestore(){
   if(m.invDone && typeof m.invDone==='object') _poInvDone=m.invDone;
   if(m.air && typeof m.air==='object') _poAir=mix(_poAir, m.air);      // 열쇠가 차수 하나라도 지역은 같은 길로 가른다
   if(m.label && typeof m.label==='object') _poLabel=mix(_poLabel, m.label);
+  if(m.pack && typeof m.pack==='object') _poPack=mix(_poPack, m.pack);
   _poSince=String(m.since||''); _poFromYm=String(m.fromYm||'');
   _poLastEdit=now;
   await loadPO();
@@ -17535,9 +17579,9 @@ function downloadPO(){
   // 나머지 열은 첫 줄에만 적은 뒤 세로로 합쳐, 화면과 같은 모양으로 만든다.
   const ALT={alt:1, alt_name:1, alt_qty:1, sup_ok:1};   // 대체품목마다 한 줄씩 적는 열
   const body=[], merges=[];
-  let tq=0, ts=0, ti=0;
+  let tq=0, ts=0, ti=0, tp=0;
   (_poFiltered||[]).forEach(r=>{
-    tq+=r.qty; ts+=r.supplied;
+    tq+=r.qty; ts+=r.supplied; tp+=poPackOf(r.cha, r.pn);
     { const es=poInvEntries(r);
       if(es.length){ if(es[0].exact) es.forEach(x=>{ ti+=Number(x.q)||0; }); else ti+=Math.round(Number(r.supplied)||0); } }
     const rep=(poLookup(r.pn)||{}).rep||'';
@@ -17560,12 +17604,13 @@ function downloadPO(){
         if(key==='qty')  return r.qty;
         if(key==='sup')  return r.supplied;
         if(key==='rest') return r.qty-r.supplied;
+        if(key==='pack'){ const np=poPackOf(r.cha, r.pn); return np||''; }
         return poCellVal(key, r);
       }));
     }
     if(n>1) xh.forEach((h,c)=>{ if(!ALT[h[0]]) merges.push({ s:{r:at,c}, e:{r:at+n-1,c} }); });
   });
-  const xtot={qty:tq, sup:ts, rest:tq-ts, inv:(ti||'')};
+  const xtot={qty:tq, sup:ts, rest:tq-ts, pack:(tp||''), inv:(ti||'')};
   const sum=xh.map((h,i)=> (xtot[h[0]]!=null) ? xtot[h[0]]
     : (i===0 ? ((ru?'Итого ':'합계 ')+(_poFiltered||[]).length+(ru?'':'건')) : ''));
   const aoa=[xh.map(h=>String(h[1]).replace(/<br>/g,' ')), sum].concat(body);
