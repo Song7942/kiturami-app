@@ -13741,7 +13741,7 @@ function poLabelTd(r, tdS, ed){
     + ' data-pocha="'+escapeHtml(String(r.cha||''))+'" data-popn="'+escapeHtml(String(r.pn||''))+'"'
     + ' data-pnorig="'+escapeHtml(v)+'"'
     + ' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
-    + ' onblur="onPoLabelBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+    + ' onblur="onPoLabelBlur(this)" onkeydown="poCellKey(event,this)"'
     + ' title="'+escapeHtml(tip+(v?('\n'+poName(v)):''))+'"'
     + ' style="'+codeS+';display:inline-block;min-width:60px;outline:none;'
     + 'border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">'+escapeHtml(v?normBadgePN(v):'')+'</span></td>';
@@ -13758,6 +13758,61 @@ function onPoLabelBlur(el){
   savePoMan();
   ktHistAdd('po.label', cha+'|'+pn, before, txt);
   renderPO();
+}
+// ── 칸을 옮겨 다니며 적기 ──────────────────────────────────
+//   ① 수량 칸은 글자가 오른쪽에 붙어 있어, 칸의 빈 자리를 누르면 커서가 안 잡힌다.
+//      그래서 한 번 더 눌러야 했다 — 칸 어디를 눌러도 적는 자리로 커서를 보낸다.
+//   ② ↑↓ 로 같은 열의 위·아래 줄로 옮겨 간다. 옮기면 지금 칸은 저절로 저장된다.
+let _poNextFocus=null;      // {r,c,at} — 다시 그린 뒤 커서를 돌려놓을 자리
+function poCaretEnd(el){
+  try{ const r=document.createRange(); r.selectNodeContents(el); r.collapse(false);
+    const s=window.getSelection(); s.removeAllRanges(); s.addRange(r); }catch(e){}
+}
+// 한 칸에 적는 자리가 꼭 하나인 칸만 고른다(인보이스처럼 여러 장이 쌓인 칸은 건드리지 않는다)
+function poSoleEdit(td){
+  if(!td) return null;
+  const eds=td.querySelectorAll('[contenteditable="true"]');
+  return (eds.length===1) ? eds[0] : null;
+}
+function poCellMouseDown(ev){
+  _poNextFocus=null;                                   // 손으로 다른 칸을 골랐으면 방향키 자리는 버린다
+  const t=ev.target;
+  if(t && t.isContentEditable) return;                 // 글자 위를 바로 눌렀으면 그대로 둔다
+  if(t && t.closest && t.closest('[onclick]')) return; // ⇄ · ＋ · ✕ 같은 단추는 제 일을 하게 둔다
+  const td=(t && t.closest) ? t.closest('td') : null;
+  const el=poSoleEdit(td); if(!el) return;
+  ev.preventDefault();                                  // 커서가 엉뚱한 자리에 놓이지 않게
+  el.focus(); poCaretEnd(el);
+}
+function poCellArrow(ev, el){
+  if(ev.key!=='ArrowUp' && ev.key!=='ArrowDown') return false;
+  const td=el.closest('td'), tr=td&&td.closest('tr'); if(!tr) return false;
+  const c=[].indexOf.call(tr.children, td);
+  const rows=[].slice.call(document.querySelectorAll('#poTbody tr'));
+  const i=rows.indexOf(tr)+((ev.key==='ArrowDown')?1:-1);
+  if(i<0 || i>=rows.length) return false;
+  if(!poSoleEdit(rows[i].children[c])) return false;
+  ev.preventDefault();
+  // 옮겨 갈 자리를 적어 둔다. 지금 칸을 닫으면(blur) 값이 저장되고 화면을 다시 그리는데,
+  //   그때 커서가 날아가므로 renderPO 끝에서 이 자리로 되돌린다.
+  //   다시 그리지 않는 경우(값이 그대로일 때)를 위해 여기서도 한 번 옮겨 본다.
+  _poNextFocus={ r:i, c:c, at:Date.now() };
+  el.blur();
+  poFocusGo();
+  setTimeout(poFocusGo, 0);
+  setTimeout(poFocusGo, 120);
+  return true;
+}
+function poCellKey(ev, el){
+  if(ev.key==='Enter'){ ev.preventDefault(); el.blur(); return; }
+  poCellArrow(ev, el);
+}
+function poFocusGo(){
+  const f=_poNextFocus; if(!f) return;
+  if(Date.now()-f.at>400){ _poNextFocus=null; return; }   // 저장·다시그리기가 끝날 만큼만 기다린다
+  const tr=document.querySelectorAll('#poTbody tr')[f.r];
+  const el=poSoleEdit(tr && tr.children[f.c]);
+  if(el && document.activeElement!==el){ el.focus(); poCaretEnd(el); }
 }
 // ── 포장완료 ──────────────────────────────────────────────
 //   포장이 끝난 수량을 줄마다(차수+발주코드) 적어 둔다. 수주수량과 견줘 볼 수 있게
@@ -13776,7 +13831,7 @@ function poPackTd(r, numS, ed){
     + ' data-pnorig="'+escapeHtml(txt)+'"'
     + ktHistAttr('po.pack', String(r.cha||'')+'|'+String(r.pn||''))
     + ' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
-    + ' onblur="onPoPackBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+    + ' onblur="onPoPackBlur(this)" onkeydown="poCellKey(event,this)"'
     + ' title="'+escapeHtml(tip)+'"'
     + ' style="display:inline-block;min-width:28px;outline:none;'
     + 'border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">'+escapeHtml(txt)+'</span></td>';
@@ -14432,6 +14487,8 @@ function renderPO(){
     [...thead.rows[1].children].forEach(th=>{ th.style.top=h0+'px'; });
   }
   if(tbody) tbody.innerHTML=body;
+  // 칸 어디를 눌러도 한 번에 적을 수 있게 — 표에 한 번만 달아 둔다(속은 다시 그려도 그대로 남는다)
+  if(tbody && !tbody.__poCellWired){ tbody.addEventListener('mousedown', poCellMouseDown); tbody.__poCellWired=1; }
   // 대표코드끼리 묶어 보기: 수주·공급·미공급 수량은 묶음 줄에서 합해 보여 준다
   if(poGroupOn()) ktGroupByRep('poTbody',{ rep:ixPO('rep'),
     keep:[ixPO('name'), ixPO('spec'), ixPO('alt'), ixPO('alt_name'), ixPO('alt_qty')].filter(i=>i>=0),
@@ -14439,6 +14496,7 @@ function renderPO(){
   if(empty){ empty.textContent=L('자료가 없습니다. 엑셀 업로드로 발주 자료를 올려주세요.','Нет данных.');
              empty.style.display=rows.length?'none':'block'; }
   updatePaneHBar('po');
+  poFocusGo();              // ↑↓ 로 옮겨 가다 다시 그려졌으면 그 자리로 커서를 돌려놓는다
 }
 // ── 발주현황 수기 수정 ────────────────────────────────────
 //   수주수량은 원래 손으로 넣는 값이라 그대로 저장한다.
@@ -14748,7 +14806,7 @@ function poNumEdit(cha, pn, field, val){
     + ' data-popn="'+escapeHtml(String(pn||''))+'" data-pofield="'+field+'" data-pnorig="'+escapeHtml(v)+'"'
     + ktHistAttr('po.'+field, String(cha||'')+'|'+String(pn||''))
     + ' onclick="event.stopPropagation()" onmousedown="event.stopPropagation()"'
-    + ' onblur="onPoNumBlur(this)" onkeydown="if(event.key===\'Enter\'){event.preventDefault();this.blur();}"'
+    + ' onblur="onPoNumBlur(this)" onkeydown="poCellKey(event,this)"'
     + ' style="display:inline-block;min-width:28px;outline:none;border-bottom:1px dashed var(--accent2);cursor:text;padding:0 2px">'+v+'</span>';
 }
 async function onPoNumBlur(el){
